@@ -197,9 +197,17 @@ else:
     try:
         all_b = pd.read_csv(bill_url)
         all_t = pd.read_csv(ts_url)
-        df_b = all_b[all_b["Client_Name"] == client_name].copy()
-        df_t = all_t[all_t["Client_Name"] == client_name].copy()
-    except Exception:
+        # Normalize column names so capitalization never breaks it
+        all_b.columns = [c.strip() for c in all_b.columns]
+        all_t.columns = [c.strip() for c in all_t.columns]
+        
+        client_col_b = next((c for c in all_b.columns if c.lower() == "client_name"), None)
+        client_col_t = next((c for c in all_t.columns if c.lower() == "client_name"), None)
+
+        df_b = all_b[all_b[client_col_b].astype(str).str.strip() == client_name.strip()].copy() if client_col_b else pd.DataFrame()
+        df_t = all_t[all_t[client_col_t].astype(str).str.strip() == client_name.strip()].copy() if client_col_t else pd.DataFrame()
+    except Exception as e:
+        st.error(f"Google Sheet Read Error: {e}")
         df_b = pd.DataFrame()
         df_t = pd.DataFrame()
 
