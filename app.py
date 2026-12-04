@@ -197,22 +197,27 @@ else:
     client_name = user["client_name"]
     looker_url = user["looker_url"]
 
+        df_b = pd.DataFrame()
+    df_t = pd.DataFrame()
+
     try:
         all_b = pd.read_csv(bill_url)
-        all_t = pd.read_csv(ts_url)
-        # Normalize column names so capitalization never breaks it
         all_b.columns = [c.strip() for c in all_b.columns]
-        all_t.columns = [c.strip() for c in all_t.columns]
-        
-        client_col_b = next((c for c in all_b.columns if c.lower() == "client_name"), None)
-        client_col_t = next((c for c in all_t.columns if c.lower() == "client_name"), None)
-
-        df_b = all_b[all_b[client_col_b].astype(str).str.strip() == client_name.strip()].copy() if client_col_b else pd.DataFrame()
-        df_t = all_t[all_t[client_col_t].astype(str).str.strip() == client_name.strip()].copy() if client_col_t else pd.DataFrame()
+        col_b = next((c for c in all_b.columns if c.lower() == "client_name"), None)
+        if col_b:
+            df_b = all_b[all_b[col_b].astype(str).str.strip() == client_name.strip()].copy()
     except Exception as e:
-        st.error(f"Google Sheet Read Error: {e}")
-        df_b = pd.DataFrame()
-        df_t = pd.DataFrame()
+        st.error(f"Billing Tab Error ({e}) — Check URL: {bill_url}")
+
+    try:
+        all_t = pd.read_csv(ts_url)
+        all_t.columns = [c.strip() for c in all_t.columns]
+        col_t = next((c for c in all_t.columns if c.lower() == "client_name"), None)
+        if col_t:
+            df_t = all_t[all_t[col_t].astype(str).str.strip() == client_name.strip()].copy()
+    except Exception as e:
+        st.error(f"Timesheets Tab Error ({e}) — Check URL: {ts_url}")
+
 
     tab_bi, tab_billing, tab_timesheets = st.tabs([
         "📊 Executive BI Dashboard",
