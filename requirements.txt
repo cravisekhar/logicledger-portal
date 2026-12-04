@@ -6,3 +6,4 @@ pygwalker
 gspread
 google-auth
 tornado
+extra-streamlit-components
