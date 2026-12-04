@@ -3,12 +3,14 @@ import plotly.express as px
 import pandas as pd
 import json
 
+import streamlit.components.v1 as components
 try:
-    from pygwalker.api.streamlit import StreamlitRenderer
+    import pygwalker as pyg
     PYGWALKER_AVAILABLE = True
 except Exception as e:
     PYGWALKER_AVAILABLE = False
     PYGWALKER_ERR = str(e)
+
 
 
 def render_custom_bi(df_billing: pd.DataFrame, df_timesheets: pd.DataFrame, is_admin: bool = False, locked_client: str = None):
@@ -111,10 +113,10 @@ def render_custom_bi(df_billing: pd.DataFrame, df_timesheets: pd.DataFrame, is_a
         else:
             st.caption("No custom charts added yet. Pick your columns above and click 'Add Chart to View'.")
 
-    with tab_explorer:
+       with tab_explorer:
         st.caption("Drag and drop columns onto X and Y axes to explore data like Tableau / Looker.")
         if PYGWALKER_AVAILABLE:
-            renderer = StreamlitRenderer(filtered_df)
-            renderer.explorer()
+            pyg_html = pyg.to_html(filtered_df)
+            components.html(pyg_html, height=850, scrolling=True)
         else:
-            st.warning(f"Drag-and-drop canvas is unavailable in this Python environment ({PYGWALKER_ERR}). Use the Custom Chart List tab instead.")
+            st.warning(f"Drag-and-drop canvas is unavailable ({PYGWALKER_ERR}). Use My Custom Chart List instead.")
