@@ -55,7 +55,15 @@ def verify_token(token: str):
 
 
 st.markdown("""
+    st.markdown("""
     <style>
+    /* Hide Streamlit top toolbar (Share, GitHub, 3-dots) & footer */
+    [data-testid="stToolbar"] { visibility: hidden !important; display: none !important; }
+    [data-testid="stHeader"] { background: transparent !important; height: 0px !important; }
+    [data-testid="stDecoration"] { display: none !important; }
+    #MainMenu { visibility: hidden !important; }
+    footer { visibility: hidden !important; }
+
     .block-container { padding-top: 1.5rem; }
     .brand-header {
         background: linear-gradient(90deg, #090D16 0%, #111827 100%);
@@ -67,6 +75,7 @@ st.markdown("""
     .brand-header h2 { color: #FFFFFF; margin: 0; font-size: 1.45rem; }
     .brand-header p { color: #94A3B8; margin: 4px 0 0 0; font-size: 0.88rem; }
     </style>
+
 """, unsafe_allow_html=True)
 
 if "auth_user" not in st.session_state:
