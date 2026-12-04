@@ -16,8 +16,10 @@ SHEET_ID = raw_sheet.split("/d/")[1].split("/")[0] if "/d/" in raw_sheet else ra
 ADMIN_CFG = dict(st.secrets["admin"])
 USERS_CFG = dict(st.secrets.get("users", {}))
 
-bill_url = "https://google.com" + SHEET_ID + "/gviz/tq?tqx=out:csv&sheet=Published_Billing"
-ts_url = "https://google.com" + SHEET_ID + "/gviz/tq?tqx=out:csv&sheet=Published_Timesheets"
+base_sheet = "https://google.com" + "/spreadsheets/d/" + SHEET_ID
+bill_url = base_sheet + "/gviz/tq?tqx=out:csv&sheet=Published_Billing"
+ts_url = base_sheet + "/gviz/tq?tqx=out:csv&sheet=Published_Timesheets"
+
 
 
 st.markdown("""
