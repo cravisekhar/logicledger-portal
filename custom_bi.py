@@ -2,6 +2,7 @@ import streamlit as st
 import plotly.express as px
 import pandas as pd
 import json
+
 try:
     from pygwalker.api.streamlit import StreamlitRenderer
     PYGWALKER_AVAILABLE = True
@@ -11,16 +12,9 @@ except Exception as e:
 
 
 def render_custom_bi(df_billing: pd.DataFrame, df_timesheets: pd.DataFrame, is_admin: bool = False, locked_client: str = None):
-    """
-    Renders:
-    1. Admin Client Selector Dropdown (when is_admin=True) or locks to locked_client
-    2. Custom Chart List Builder (Option B) with JSON Export/Import
-    3. Drag-and-Drop BI Canvas (Option C) via PyGWalker
-    """
     st.markdown("---")
     st.header("📈 Interactive BI & Custom Visualizations")
 
-    # 1. Choose which dataset to visualize (Billing Summary vs Timesheet Logs)
     dataset_choice = st.radio(
         "Select Data Source to Visualize:",
         ["Project Billing Summary", "Detailed Timesheet Log"],
@@ -29,7 +23,6 @@ def render_custom_bi(df_billing: pd.DataFrame, df_timesheets: pd.DataFrame, is_a
     )
     active_df = df_billing.copy() if dataset_choice == "Project Billing Summary" else df_timesheets.copy()
 
-    # 2. Admin Dropdown vs. Client Lock
     if is_admin:
         client_list = ["All Clients"] + sorted(active_df["Client_Name"].dropna().unique().tolist())
         selected_client = st.selectbox(
@@ -49,15 +42,11 @@ def render_custom_bi(df_billing: pd.DataFrame, df_timesheets: pd.DataFrame, is_a
         st.warning("No data records found for this selection.")
         return
 
-    # 3. Two Tabs: Option B (Chart List Builder) & Option C (Drag-and-Drop Canvas)
     tab_builder, tab_explorer = st.tabs([
         "📊 My Custom Chart List",
         "🎨 Drag-and-Drop BI Canvas"
     ])
 
-    # =========================================================
-    # OPTION B: CUSTOM CHART BUILDER
-    # =========================================================
     with tab_builder:
         state_key = f"charts_{dataset_choice}_{selected_client}"
         if state_key not in st.session_state:
@@ -89,7 +78,6 @@ def render_custom_bi(df_billing: pd.DataFrame, df_timesheets: pd.DataFrame, is_a
                 })
                 st.rerun()
 
-        # Render saved list of charts in a clean 2-column grid
         if st.session_state[state_key]:
             btn_col1, btn_col2 = st.columns([1, 4])
             with btn_col1:
@@ -123,16 +111,10 @@ def render_custom_bi(df_billing: pd.DataFrame, df_timesheets: pd.DataFrame, is_a
         else:
             st.caption("No custom charts added yet. Pick your columns above and click 'Add Chart to View'.")
 
-    # =========================================================
-    # OPTION C: PYGWALKER DRAG-AND-DROP CANVAS
-    # =========================================================
     with tab_explorer:
         st.caption("Drag and drop columns onto X and Y axes to explore data like Tableau / Looker.")
-       with tab_explorer:
-    st.caption("Drag and drop columns onto X and Y axes to explore data like Tableau / Looker.")
-    if PYGWALKER_AVAILABLE:
-        renderer = StreamlitRenderer(filtered_df)
-        renderer.explorer()
-    else:
-        st.warning(f"Drag-and-drop canvas is unavailable in this Python environment ({PYGWALKER_ERR}). Use the Custom Chart List tab instead.")
-
+        if PYGWALKER_AVAILABLE:
+            renderer = StreamlitRenderer(filtered_df)
+            renderer.explorer()
+        else:
+            st.warning(f"Drag-and-drop canvas is unavailable in this Python environment ({PYGWALKER_ERR}). Use the Custom Chart List tab instead.")
