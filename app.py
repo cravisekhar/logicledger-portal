@@ -7,33 +7,6 @@ import hashlib
 import hmac
 import extra_streamlit_components as stx
 
-cookie_manager = stx.CookieManager(key="ll_cookie_mgr")
-SECRET_KEY = str(ADMIN_CFG.get("password", "logicledger_secret")).encode()
-
-def make_token(role: str, login_id: str) -> str:
-    payload = f"{role}:{login_id}"
-    sig = hmac.new(SECRET_KEY, payload.encode(), hashlib.sha256).hexdigest()[:24]
-    return f"{payload}:{sig}"
-
-def verify_token(token: str):
-    if not token or token.count(":") != 2:
-        return None
-    role, login_id, sig = token.split(":")
-    if make_token(role, login_id) != token:
-        return None
-    if role == "admin" and login_id == str(ADMIN_CFG.get("login_id", "")).strip().lower():
-        return {"role": "admin", "display_name": ADMIN_CFG.get("name", "Admin")}
-    for _, u_data in USERS_CFG.items():
-        if role == "client" and login_id == str(u_data.get("login_id", "")).strip().lower():
-            return {
-                "role": "client",
-                "display_name": u_data["client_name"],
-                "client_name": u_data["client_name"],
-                "looker_url": u_data.get("looker_embed_url", "")
-            }
-    return None
-
-
 st.set_page_config(
     page_title="LogicLedger Systems | Client Intelligence Portal",
     page_icon="📊",
@@ -52,6 +25,33 @@ path = "/".join(["spreadsheets", "d", SHEET_ID, "gviz", "tq"])
 bill_url = f"https://{domain}/{path}?tqx=out:csv&sheet=Published_Billing"
 ts_url = f"https://{domain}/{path}?tqx=out:csv&sheet=Published_Timesheets"
 
+cookie_manager = stx.CookieManager(key="ll_cookie_mgr")
+SECRET_KEY = str(ADMIN_CFG.get("password", "logicledger_secret")).encode()
+
+
+def make_token(role: str, login_id: str) -> str:
+    payload = f"{role}:{login_id}"
+    sig = hmac.new(SECRET_KEY, payload.encode(), hashlib.sha256).hexdigest()[:24]
+    return f"{payload}:{sig}"
+
+
+def verify_token(token: str):
+    if not token or token.count(":") != 2:
+        return None
+    role, login_id, sig = token.split(":")
+    if make_token(role, login_id) != token:
+        return None
+    if role == "admin" and login_id == str(ADMIN_CFG.get("login_id", "")).strip().lower():
+        return {"role": "admin", "display_name": ADMIN_CFG.get("name", "Admin")}
+    for _, u_data in USERS_CFG.items():
+        if role == "client" and login_id == str(u_data.get("login_id", "")).strip().lower():
+            return {
+                "role": "client",
+                "display_name": u_data["client_name"],
+                "client_name": u_data["client_name"],
+                "looker_url": u_data.get("looker_embed_url", "")
+            }
+    return None
 
 
 st.markdown("""
@@ -79,7 +79,7 @@ if st.session_state.auth_user is None:
         st.session_state.auth_user = restored_user
         st.rerun()
 
-    
+
 def render_looker_iframe(embed_url: str):
     if not embed_url or "YOUR-" in embed_url:
         st.info("Looker Studio dashboard URL is being configured for this workspace.")
@@ -119,9 +119,9 @@ if st.session_state.auth_user is None:
                     st.session_state.auth_user = {
                         "role": "admin",
                         "display_name": ADMIN_CFG.get("name", "Admin")
-                    } cookie_manager.set("ll_session", make_token("admin", clean_id), max_age=7*24*3600)
-time.sleep(0.3)
-
+                    }
+                    cookie_manager.set("ll_session", make_token("admin", clean_id), max_age=7*24*3600)
+                    time.sleep(0.3)
                     st.rerun()
 
                 matched_user = None
@@ -136,15 +136,16 @@ time.sleep(0.3)
                         "display_name": matched_user["client_name"],
                         "client_name": matched_user["client_name"],
                         "looker_url": matched_user.get("looker_embed_url", "")
-                    } 
+                    }
                     cookie_manager.set("ll_session", make_token("client", clean_id), max_age=7*24*3600)
-time.sleep(0.3)
-
+                    time.sleep(0.3)
                     st.rerun()
                 else:
                     st.error("Invalid Login ID or Password. Please try again or contact ravi@logicledgersystems.com.")
 
     st.stop()
+
+    
 user = st.session_state.auth_user
 top_left, top_right = st.columns([5, 1])
 
