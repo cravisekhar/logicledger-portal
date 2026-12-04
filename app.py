@@ -197,7 +197,7 @@ else:
     client_name = user["client_name"]
     looker_url = user["looker_url"]
 
-        df_b = pd.DataFrame()
+    df_b = pd.DataFrame()
     df_t = pd.DataFrame()
 
     try:
@@ -217,7 +217,6 @@ else:
             df_t = all_t[all_t[col_t].astype(str).str.strip() == client_name.strip()].copy()
     except Exception as e:
         st.error(f"Timesheets Tab Error ({e}) — Check URL: {ts_url}")
-
 
     tab_bi, tab_billing, tab_timesheets = st.tabs([
         "📊 Executive BI Dashboard",
@@ -239,7 +238,8 @@ else:
             k4.metric("Verified Hours", f"{df_b['Logged_Hrs'].sum():,.1f} hrs")
 
             st.markdown("### Project Billing & Retainer Cap Breakdown")
-            st.dataframe(df_b.drop(columns=["Client_Name"]), use_container_width=True, hide_index=True)
+            drop_cols = [c for c in all_b.columns if c.lower() == "client_name"]
+            st.dataframe(df_b.drop(columns=drop_cols), use_container_width=True, hide_index=True)
 
     with tab_timesheets:
         if df_t.empty:
