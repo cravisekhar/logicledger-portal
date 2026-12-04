@@ -80,13 +80,16 @@ st.markdown("""
 
 if "auth_user" not in st.session_state:
     st.session_state.auth_user = None
+if "logged_out" not in st.session_state:
+    st.session_state.logged_out = False
 
-if st.session_state.auth_user is None:
+if st.session_state.auth_user is None and not st.session_state.logged_out:
     saved_cookie = cookie_manager.get(cookie="ll_session")
     restored_user = verify_token(saved_cookie)
     if restored_user:
         st.session_state.auth_user = restored_user
         st.rerun()
+
 
 
 def render_looker_iframe(embed_url: str):
@@ -129,8 +132,10 @@ if st.session_state.auth_user is None:
                         "role": "admin",
                         "display_name": ADMIN_CFG.get("name", "Admin")
                     }
+                    st.session_state.logged_out = False
                     cookie_manager.set("ll_session", make_token("admin", clean_id), max_age=7*24*3600)
                     time.sleep(0.3)
+                    
                     st.rerun()
 
                 matched_user = None
@@ -146,6 +151,7 @@ if st.session_state.auth_user is None:
                         "client_name": matched_user["client_name"],
                         "looker_url": matched_user.get("looker_embed_url", "")
                     }
+                    st.session_state.logged_out = False
                     cookie_manager.set("ll_session", make_token("client", clean_id), max_age=7*24*3600)
                     time.sleep(0.3)
                     st.rerun()
@@ -170,10 +176,12 @@ with top_left:
 with top_right:
     st.markdown("<div style='height: 18px;'></div>", unsafe_allow_html=True)
     if st.button("🚪 Logout", use_container_width=True, type="secondary"):
-        cookie_manager.delete("ll_session")
+        st.session_state.logged_out = True
         st.session_state.auth_user = None
-        time.sleep(0.3)
+        cookie_manager.set("ll_session", "", max_age=0)
+        time.sleep(0.4)
         st.rerun()
+
 
 
 st.markdown("<div style='height: 12px;'></div>", unsafe_allow_html=True)
