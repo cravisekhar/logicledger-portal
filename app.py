@@ -10,14 +10,15 @@ st.set_page_config(
     initial_sidebar_state="collapsed"
 )
 
-raw_sheet = str(st.secrets["SHEET_ID"]).strip()
+raw_sheet = str(st.secrets["SHEET_ID"]).strip().replace('"', '').replace("'", "")
 SHEET_ID = raw_sheet.split("/d/")[1].split("/")[0] if "/d/" in raw_sheet else raw_sheet
 
 ADMIN_CFG = dict(st.secrets["admin"])
 USERS_CFG = dict(st.secrets.get("users", {}))
 
-bill_url = f"https://google.com{SHEET_ID}/gviz/tq?tqx=out:csv&sheet=Published_Billing"
-ts_url = f"https://google.com{SHEET_ID}/gviz/tq?tqx=out:csv&sheet=Published_Timesheets"
+bill_url = "https://google.com" + SHEET_ID + "/gviz/tq?tqx=out:csv&sheet=Published_Billing"
+ts_url = "https://google.com" + SHEET_ID + "/gviz/tq?tqx=out:csv&sheet=Published_Timesheets"
+
 
 st.markdown("""
     <style>
