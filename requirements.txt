@@ -4,3 +4,4 @@ openpyxl
 plotly
 pygwalker
 gspread
+google-auth
