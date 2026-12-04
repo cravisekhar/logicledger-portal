@@ -55,7 +55,7 @@ def verify_token(token: str):
 
 
 st.markdown("""
-    st.markdown("""
+    
     <style>
     /* Hide Streamlit top toolbar (Share, GitHub, 3-dots) & footer */
     [data-testid="stToolbar"] { visibility: hidden !important; display: none !important; }
