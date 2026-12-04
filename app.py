@@ -25,8 +25,8 @@ st.markdown("""
 role = st.sidebar.radio("Select Portal Access", ["Client Portal View", "Admin Studio (Upload & Publish)"])
 
 # Helper URLs for your Google Sheet
-bill_url = f"https://google.com{SHEET_ID}/gviz/tq?tqx=out:csv&sheet=Published_Billing"
-ts_url = f"https://google.com{SHEET_ID}/gviz/tq?tqx=out:csv&sheet=Published_Timesheets"
+bill_url = f"https://docs.google.com/spreadsheets/d/1Nk6e-pEyvbf6c83k9qRiAbW1e45TrkunyKiQmwmMezg/gviz/tq?tqx=out:csv&sheet=Published_Billing"
+ts_url = f"https://docs.google.com/spreadsheets/d/1Nk6e-pEyvbf6c83k9qRiAbW1e45TrkunyKiQmwmMezg/gviz/tq?tqx=out:csv&sheet=Published_Timesheets"
 
 # ================= ADMIN STUDIO =================
 if role == "Admin Studio (Upload & Publish)":
