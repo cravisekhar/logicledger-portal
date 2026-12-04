@@ -1,44 +1,127 @@
 import streamlit as st
+import streamlit.components.v1 as components
 import pandas as pd
 import io
-from custom_bi import render_custom_bi
 
-st.set_page_config(page_title="LogicLedger Client Portal", layout="wide")
+st.set_page_config(
+    page_title="LogicLedger Systems | Client Intelligence Portal",
+    page_icon="📊",
+    layout="wide",
+    initial_sidebar_state="collapsed"
+)
 
-# Securely loaded from Streamlit Secrets (never exposed on GitHub)
-ADMIN_PASS = st.secrets["ADMIN_PASS"]
-SHEET_ID = st.secrets["SHEET_ID"]
-CLIENT_CODES = dict(st.secrets["clients"])
+raw_sheet = str(st.secrets["SHEET_ID"]).strip()
+SHEET_ID = raw_sheet.split("/d/")[1].split("/")[0] if "/d/" in raw_sheet else raw_sheet
+
+ADMIN_CFG = dict(st.secrets["admin"])
+USERS_CFG = dict(st.secrets.get("users", {}))
+
+bill_url = f"https://google.com{SHEET_ID}/gviz/tq?tqx=out:csv&sheet=Published_Billing"
+ts_url = f"https://google.com{SHEET_ID}/gviz/tq?tqx=out:csv&sheet=Published_Timesheets"
 
 st.markdown("""
     <style>
-    .top-banner { background: #090D16; padding: 18px 26px; border-radius: 12px; border-left: 5px solid #10B981; margin-bottom: 22px; }
-    .top-banner h1 { color: #FFFFFF; margin: 0; font-size: 1.6rem; }
-    .top-banner p { color: #94A3B8; margin: 4px 0 0 0; font-size: 0.9rem; }
+    .block-container { padding-top: 1.5rem; }
+    .brand-header {
+        background: linear-gradient(90deg, #090D16 0%, #111827 100%);
+        padding: 18px 24px;
+        border-radius: 12px;
+        border-left: 5px solid #10B981;
+        margin-bottom: 16px;
+    }
+    .brand-header h2 { color: #FFFFFF; margin: 0; font-size: 1.45rem; }
+    .brand-header p { color: #94A3B8; margin: 4px 0 0 0; font-size: 0.88rem; }
     </style>
-    <div class="top-banner">
-        <h1>LogicLedger Systems — Revenue &amp; Billing Intelligence Portal</h1>
-        <p>Verified Contract Audits • Transparent Invoicing • Live Executive Dashboards</p>
-    </div>
 """, unsafe_allow_html=True)
 
-role = st.sidebar.radio("Select Portal Access", ["Client Portal View", "Admin Studio (Upload & Publish)"])
+if "auth_user" not in st.session_state:
+    st.session_state.auth_user = None
 
-# Helper URLs for your Google Sheet
-bill_url = f"https://docs.google.com/spreadsheets/d/1Nk6e-pEyvbf6c83k9qRiAbW1e45TrkunyKiQmwmMezg/gviz/tq?tqx=out:csv&sheet=Published_Billing"
-ts_url = f"https://docs.google.com/spreadsheets/d/1Nk6e-pEyvbf6c83k9qRiAbW1e45TrkunyKiQmwmMezg/gviz/tq?tqx=out:csv&sheet=Published_Timesheets"
 
-# ================= ADMIN STUDIO =================
-if role == "Admin Studio (Upload & Publish)":
-    pwd = st.sidebar.text_input("Admin Password", type="password")
-    if pwd != ADMIN_PASS:
-        st.info("Enter your Admin Password in the sidebar to upload client data and inspect live BI dashboards.")
-        st.stop()
+def render_looker_iframe(embed_url: str):
+    if not embed_url or "YOUR-" in embed_url:
+        st.info("Looker Studio dashboard URL is being configured for this workspace.")
+        return
+    components.html(
+        f"""
+        <div style="border: 1px solid #E2E8F0; border-radius: 10px; overflow: hidden; box-shadow: 0 2px 8px rgba(0,0,0,0.05);">
+            <iframe width="100%" height="820" src="{embed_url}" frameborder="0" style="border:0; display:block;" allowfullscreen
+            sandbox="allow-storage-access-by-user-activation allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox"></iframe>
+        </div>
+        """,
+        height=835
+    )
 
-    admin_tab1, admin_tab2 = st.tabs(["📤 Upload & Publish Audit", "📊 Live Client BI & Custom Charts"])
 
-    # --- TAB 1: YOUR EXISTING UPLOAD & AUDIT WORKFLOW ---
-    with admin_tab1:
+if st.session_state.auth_user is None:
+    st.markdown("""
+        <div class="brand-header">
+            <h2>LogicLedger Systems — Revenue &amp; Billing Intelligence Portal</h2>
+            <p>Verified Contract Audits • Transparent Invoicing • Live Executive Dashboards</p>
+        </div>
+    """, unsafe_allow_html=True)
+
+    _, center_col, _ = st.columns([1.2, 1.4, 1.2])
+    with center_col:
+        st.markdown("### 🔐 Portal Sign In")
+        st.caption("Enter your assigned Login ID and Password to access your workspace.")
+
+        with st.form("login_form", clear_on_submit=False):
+            login_id = st.text_input("Login ID", placeholder="e.g., apex")
+            password = st.text_input("Password", type="password", placeholder="••••••••")
+            submitted = st.form_submit_button("Sign In to Portal", type="primary", use_container_width=True)
+
+            if submitted:
+                clean_id = login_id.strip().lower()
+                if clean_id == str(ADMIN_CFG.get("login_id", "")).strip().lower() and password == ADMIN_CFG.get("password"):
+                    st.session_state.auth_user = {
+                        "role": "admin",
+                        "display_name": ADMIN_CFG.get("name", "Admin")
+                    }
+                    st.rerun()
+
+                matched_user = None
+                for _, u_data in USERS_CFG.items():
+                    if clean_id == str(u_data.get("login_id", "")).strip().lower() and password == u_data.get("password"):
+                        matched_user = dict(u_data)
+                        break
+
+                if matched_user:
+                    st.session_state.auth_user = {
+                        "role": "client",
+                        "display_name": matched_user["client_name"],
+                        "client_name": matched_user["client_name"],
+                        "looker_url": matched_user.get("looker_embed_url", "")
+                    }
+                    st.rerun()
+                else:
+                    st.error("Invalid Login ID or Password. Please try again or contact ravi@logicledgersystems.com.")
+
+    st.stop()
+user = st.session_state.auth_user
+top_left, top_right = st.columns([5, 1])
+
+with top_left:
+    role_badge = "ADMIN STUDIO" if user["role"] == "admin" else "CLIENT WORKSPACE"
+    st.markdown(f"""
+        <div class="brand-header" style="margin-bottom: 0;">
+            <h2>LogicLedger Systems — {user['display_name']}</h2>
+            <p>{role_badge} • Verified Contract-to-Cash Intelligence</p>
+        </div>
+    """, unsafe_allow_html=True)
+
+with top_right:
+    st.markdown("<div style='height: 18px;'></div>", unsafe_allow_html=True)
+    if st.button("🚪 Logout", use_container_width=True, type="secondary"):
+        st.session_state.auth_user = None
+        st.rerun()
+
+st.markdown("<div style='height: 12px;'></div>", unsafe_allow_html=True)
+
+if user["role"] == "admin":
+    tab_upload, tab_preview = st.tabs(["📤 Upload & Audit Workbook", "👁️ Preview Client Dashboards"])
+
+    with tab_upload:
         st.subheader("Step 1: Upload Client Audit Workbook (.xlsx)")
         up = st.file_uploader("Upload 5-Tab Master Workbook", type=["xlsx"])
         if up:
@@ -91,55 +174,79 @@ if role == "Admin Studio (Upload & Publish)":
                 c_ts.to_excel(writer, sheet_name="Published_Timesheets", index=False)
 
             st.download_button(
-                label=f"⬇ Download {target_client} Tables (Paste into LogicLedger_Published_DB Sheet)",
+                label=f"⬇ Download {target_client} Tables (Paste into LogicLedger_Published_DB)",
                 data=buf.getvalue(),
-                file_name=f"{target_client.replace(' ', '_')}_Publish.xlsx"
+                file_name=f"{target_client.replace(' ', '_')}_Publish.xlsx",
+                type="primary"
             )
-            st.info("Tip: Paste those two tabs into your LogicLedger_Published_DB Google Sheet—the Client Portal updates live immediately!")
 
-    # --- TAB 2: ADMIN LIVE BI WITH CLIENT DROPDOWN ---
-    with admin_tab2:
-        try:
-            all_b = pd.read_csv(bill_url)
-            all_t = pd.read_csv(ts_url)
-            render_custom_bi(df_billing=all_b, df_timesheets=all_t, is_admin=True)
-        except Exception as e:
-            st.warning(f"Could not load published sheets yet. Ensure Published_Billing and Published_Timesheets exist. ({e})")
+    with tab_preview:
+        st.subheader("Client Workspace Inspector")
+        client_map = {u["client_name"]: u for _, u in USERS_CFG.items()}
+        if not client_map:
+            st.info("No clients configured under [users] in Streamlit Secrets yet.")
+        else:
+            selected_preview = st.selectbox("Select Client to Preview Their Exact Portal View:", list(client_map.keys()))
+            st.markdown(f"#### Looker Studio Embed for **{selected_preview}**")
+            render_looker_iframe(client_map[selected_preview].get("looker_embed_url", ""))
 
-# ================= CLIENT PORTAL VIEW =================
 else:
-    code = st.sidebar.text_input("Enter Client Access Code", type="password", placeholder="e.g., APEX2026")
-    if code not in CLIENT_CODES:
-        st.info("Welcome to the LogicLedger Client Portal. Enter your assigned Client Access Code in the left sidebar to view your live billing & utilization report.")
-        st.stop()
-
-    client_name = CLIENT_CODES[code]
+    client_name = user["client_name"]
+    looker_url = user["looker_url"]
 
     try:
-        df_b = pd.read_csv(bill_url)
-        df_t = pd.read_csv(ts_url)
-        df_b = df_b[df_b["Client_Name"] == client_name]
-        df_t = df_t[df_t["Client_Name"] == client_name]
+        all_b = pd.read_csv(bill_url)
+        all_t = pd.read_csv(ts_url)
+        df_b = all_b[all_b["Client_Name"] == client_name].copy()
+        df_t = all_t[all_t["Client_Name"] == client_name].copy()
     except Exception:
-        st.warning("Connecting to published database—please ensure Published_Billing and Published_Timesheets tabs are populated.")
-        st.stop()
+        df_b = pd.DataFrame()
+        df_t = pd.DataFrame()
 
-    if df_b.empty:
-        st.warning(f"No published report found yet for {client_name}.")
-        st.stop()
+    tab_bi, tab_billing, tab_timesheets = st.tabs([
+        "📊 Executive BI Dashboard",
+        "💰 Billing & Scope Summary",
+        "🕒 Verified Timesheet Log"
+    ])
 
-    st.subheader(f"Executive Billing & Utilization Summary — {client_name}")
-    k1, k2, k3 = st.columns(3)
-    k1.metric("Verified Billable Total", f"₹{df_b['Subtotal'].sum():,.0f}")
-    k2.metric("Total Invoice (Incl. Tax)", f"₹{df_b['Invoice_Total'].sum():,.0f}")
-    k3.metric("Total Verified Hours", f"{df_b['Logged_Hrs'].sum():,.1f} hrs")
+    with tab_bi:
+        render_looker_iframe(looker_url)
 
-    st.markdown("### Project Billing Breakdown")
-    st.dataframe(df_b.drop(columns=["Client_Name"]), use_container_width=True)
-    st.bar_chart(df_b.set_index("Project_Name")[["Cap_Hrs", "Logged_Hrs"]])
+    with tab_billing:
+        if df_b.empty:
+            st.info("Your billing summary table is being updated for the current cycle.")
+        else:
+            k1, k2, k3, k4 = st.columns(4)
+            k1.metric("Verified Billable", f"₹{df_b['Subtotal'].sum():,.0f}")
+            k2.metric("Recovered Scope Leakage", f"₹{df_b['Recovered_Leakage'].sum():,.0f}")
+            k3.metric("Total Invoice (Incl. Tax)", f"₹{df_b['Invoice_Total'].sum():,.0f}")
+            k4.metric("Verified Hours", f"{df_b['Logged_Hrs'].sum():,.1f} hrs")
 
-    st.markdown("### Approved Timesheet Log")
-    st.dataframe(df_t[["Date", "Employee", "Project_Name", "Task", "Hours", "Status", "Billable_Amt"]], use_container_width=True)
+            st.markdown("### Project Billing & Retainer Cap Breakdown")
+            st.dataframe(df_b.drop(columns=["Client_Name"]), use_container_width=True, hide_index=True)
 
-    # Interactive Custom Charts + Drag-and-Drop BI locked strictly to this client
-    render_custom_bi(df_billing=df_b, df_timesheets=df_t, is_admin=False, locked_client=client_name)
+    with tab_timesheets:
+        if df_t.empty:
+            st.info("No timesheet entries published yet for this cycle.")
+        else:
+            f1, f2 = st.columns(2)
+            with f1:
+                proj_filter = st.multiselect("Filter by Project", sorted(df_t["Project_Name"].unique()))
+            with f2:
+                emp_filter = st.multiselect("Filter by Team Member", sorted(df_t["Employee"].unique()))
+
+            view_t = df_t.copy()
+            if proj_filter:
+                view_t = view_t[view_t["Project_Name"].isin(proj_filter)]
+            if emp_filter:
+                view_t = view_t[view_t["Employee"].isin(emp_filter)]
+
+            display_cols = [c for c in ["Date", "Employee", "Project_Name", "Task", "Hours", "Status", "Billable_Amt"] if c in view_t.columns]
+            st.dataframe(view_t[display_cols], use_container_width=True, hide_index=True)
+
+            st.download_button(
+                label="⬇ Download Verified Timesheets (.csv)",
+                data=view_t[display_cols].to_csv(index=False).encode("utf-8"),
+                file_name=f"{client_name.replace(' ', '_')}_Verified_Timesheets.csv",
+                mime="text/csv"
+            )
