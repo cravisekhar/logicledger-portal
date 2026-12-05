@@ -84,6 +84,7 @@ def render_team_management():
         cols = [c for c in ["login_id", "full_name", "role", "timesheet_enabled", "client_name", "is_active"] if c in df_u.columns]
         st.dataframe(df_u[cols], use_container_width=True, hide_index=True)
 
+
         
 def render_tasks_and_allocations(user_role: str, current_login_id: str):
     sb = get_supabase()
