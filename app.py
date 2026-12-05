@@ -93,8 +93,14 @@ st.markdown("""
     footer { visibility: hidden !important; }
 
     /* Full-bleed edge-to-edge layout with zero top whitespace */
+    iframe[title="extra_streamlit_components.CookieManager.cookie_manager"] {
+        display: none !important;
+        height: 0px !important;
+    }
+     [data-testid="stMainBlockContainer"],
+     [data-testid="stAppViewBlockContainer"],
     .block-container {
-        padding-top: 3px !important;
+        padding-top: 12px !important;
         padding-left: 24px !important;
         padding-right: 24px !important;
         padding-bottom: 24px !important;
