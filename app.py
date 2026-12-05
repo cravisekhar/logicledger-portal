@@ -10,6 +10,8 @@ from shared.db import get_supabase
 from modules.project_intake import render_pm_project_request, render_admin_project_approvals
 from modules.resource_tasks import render_team_management, render_tasks_and_allocations
 from modules.timesheets import render_employee_timesheet, render_pm_approvals, render_timesheet_reports
+from modules.dashboards import render_admin_dashboard, render_pm_dashboard, render_client_overview
+
 
 st.set_page_config(
     page_title="LogicLedger Systems | Enterprise RevOps & PSA Portal",
@@ -245,6 +247,7 @@ with prof_col:
 
 if user["role"] == "admin":
     t_approvals, t_alloc, t_ts_app, t_reports, t_team, t_billing_bi = st.tabs([
+        "🏠 Executive Dashboard",
         "✅ Project Approvals",
         "🧑‍💻 Tasks & Allocations",
         "🕒 Timesheet Approvals",
@@ -274,6 +277,7 @@ if user["role"] == "admin":
 
 elif user["role"] == "pm":
     t_req, t_alloc, t_app, t_my_ts, t_rep = st.tabs([
+        "🏠 PM Dashboard",
         "📋 Raise Project Request",
         "🧑‍💻 Tasks & Allocations",
         "✅ Approve Timesheets",
@@ -319,6 +323,7 @@ else:
         pass
 
     tab_bi, tab_billing, tab_timesheets = st.tabs([
+        "🏠 Account Overview",
         "📊 Executive BI Dashboard",
         "💰 Billing & Scope Summary",
         "🕒 Verified Timesheet Log"
