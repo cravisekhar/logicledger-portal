@@ -94,7 +94,7 @@ st.markdown("""
 
     /* Full-bleed edge-to-edge layout with zero top whitespace */
     .block-container {
-        padding-top: 10px !important;
+        padding-top: 3px !important;
         padding-left: 24px !important;
         padding-right: 24px !important;
         padding-bottom: 24px !important;
