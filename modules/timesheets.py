@@ -86,22 +86,31 @@ def render_employee_timesheet(employee_login_id: str, employee_name: str):
         st.info("No rows added for this week yet. Use 'Add Project / Task Row' above to start logging hours.")
         return
 
+        # Build dynamic date labels for Mon -> Sun
+    day_keys = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+    db_day_cols = ["mon_hrs", "tue_hrs", "wed_hrs", "thu_hrs", "fri_hrs", "sat_hrs", "sun_hrs"]
+    day_labels = [
+        f"{day_keys[i]} {(week_start + timedelta(days=i)).strftime('%d %b')}"
+        for i in range(7)
+    ]
+
     grid_rows = []
     for e in entries:
         p_info = e.get("ll_projects") or {}
         t_info = e.get("ll_tasks") or {}
-        grid_rows.append({
+        row_dict = {
             "entry_id": e["entry_id"],
             "Project": f"{p_info.get('project_code')} — {p_info.get('project_name')}",
             "Task": t_info.get("task_name"),
             "Type": "Billable" if t_info.get("is_billable") else "Non-Billable",
-            "Mon": float(e["mon_hrs"]), "Tue": float(e["tue_hrs"]), "Wed": float(e["wed_hrs"]),
-            "Thu": float(e["thu_hrs"]), "Fri": float(e["fri_hrs"]), "Sat": float(e["sat_hrs"]),
-            "Sun": float(e["sun_hrs"]), "Notes": e.get("work_notes") or ""
-        })
+        }
+        for i in range(7):
+            row_dict[day_labels[i]] = float(e[db_day_cols[i]])
+        row_dict["Notes"] = e.get("work_notes") or ""
+        grid_rows.append(row_dict)
 
     df_grid = pd.DataFrame(grid_rows)
-    df_grid["Total"] = df_grid[["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]].sum(axis=1)
+    df_grid["Total"] = df_grid[day_labels].sum(axis=1)
 
     billable_hrs = df_grid[df_grid["Type"] == "Billable"]["Total"].sum()
     non_bill_hrs = df_grid[df_grid["Type"] != "Billable"]["Total"].sum()
@@ -128,14 +137,14 @@ def render_employee_timesheet(employee_login_id: str, employee_name: str):
         if save_btn or submit_btn:
             for idx, row in edited_df.iterrows():
                 eid = int(df_grid.loc[idx, "entry_id"])
-                sb.table("ll_timesheet_entries").update({
-                    "mon_hrs": float(row["Mon"]), "tue_hrs": float(row["Tue"]), "wed_hrs": float(row["Wed"]),
-                    "thu_hrs": float(row["Thu"]), "fri_hrs": float(row["Fri"]), "sat_hrs": float(row["Sat"]),
-                    "sun_hrs": float(row["Sun"]), "work_notes": str(row["Notes"])
-                }).eq("entry_id", eid).execute()
+                update_payload = {
+                    db_day_cols[i]: float(row[day_labels[i]]) for i in range(7)
+                }
+                update_payload["work_notes"] = str(row["Notes"])
+                sb.table("ll_timesheet_entries").update(update_payload).eq("entry_id", eid).execute()
 
             if submit_btn:
-                total_logged = edited_df[["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]].sum().sum()
+                total_logged = edited_df[day_labels].sum().sum()
                 if total_logged <= 0:
                     st.error("Cannot submit an empty 0-hour timesheet.")
                 else:
@@ -148,7 +157,8 @@ def render_employee_timesheet(employee_login_id: str, employee_name: str):
             else:
                 st.success("Draft saved!")
                 st.rerun()
-def render_pm_approvals(reviewer_login_id: str, user_role: str):
+
+    
     sb = get_supabase()
     st.subheader("Weekly Timesheet Approval Queue")
 
