@@ -96,9 +96,12 @@ st.markdown("""
 
     /* Full-bleed edge-to-edge layout with zero top whitespace */
     iframe[title="extra_streamlit_components.CookieManager.cookie_manager"] {
-        display: none !important;
-        height: 0px !important;
-    }
+    opacity: 0 !important;
+    height: 0px !important;
+    width: 0px !important;
+    position: absolute !important;
+    pointer-events: none !important;
+}
      [data-testid="stMainBlockContainer"],
      [data-testid="stAppViewBlockContainer"],
     .block-container {
@@ -153,7 +156,8 @@ if "logged_out" not in st.session_state:
     st.session_state.logged_out = False
 
 if st.session_state.auth_user is None and not st.session_state.logged_out:
-    saved_cookie = cookie_manager.get(cookie="ll_session")
+    cookies = cookie_manager.get_all()
+    saved_cookie = cookies.get("ll_session") if isinstance(cookies, dict) else None
     restored = verify_token(saved_cookie)
     if restored:
         st.session_state.auth_user = restored
