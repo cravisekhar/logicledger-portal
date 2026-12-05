@@ -301,7 +301,7 @@ with prof_col:
                 st.rerun()
 
         st.divider()
-                with st.expander("🔑 Change Password"):
+        with st.expander("🔑 Change Password"):
             new_pwd_a = st.text_input("New Password", type="password", key="prof_np1")
             new_pwd_b = st.text_input("Confirm Password", type="password", key="prof_np2")
             if st.button("Update Password", use_container_width=True, key="prof_pwd_btn"):
