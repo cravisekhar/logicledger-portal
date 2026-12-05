@@ -26,7 +26,15 @@ def ensure_global_allocation(employee_login_id: str):
             }).execute()
 
 
-def create_user(login_id: str, password: str, full_name: str, role: str, client_name: str = None, looker_url: str = None):
+def create_user(
+    login_id: str,
+    password: str,
+    full_name: str,
+    role: str,
+    client_name: str = None,
+    looker_url: str = None,
+    timesheet_enabled: bool = True
+):
     sb = get_supabase()
     clean_id = login_id.strip().lower()
     sb.table("ll_users").upsert({
@@ -36,10 +44,12 @@ def create_user(login_id: str, password: str, full_name: str, role: str, client_
         "role": role.lower(),
         "client_name": client_name.strip() if client_name else None,
         "looker_embed_url": looker_url.strip() if looker_url else None,
+        "timesheet_enabled": timesheet_enabled,
         "is_active": True
     }).execute()
-    if role.lower() in ["employee", "pm"]:
+    if timesheet_enabled and role.lower() != "client":
         ensure_global_allocation(clean_id)
+
 
 
 def get_all_users() -> list:
