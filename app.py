@@ -195,25 +195,19 @@ if st.session_state.auth_user is None:
                     st.error("Invalid Login ID or Password. Please try again.")
 
     st.stop()
-user = st.session_state.auth_user
 
 user = st.session_state.auth_user
 role_label = user["role"].upper()
 logo_html = f'<img src="{user["logo_url"]}" class="client-logo-img" alt="Logo" />' if user.get("logo_url") else ""
 
-st.markdown(f"""
-    <div class="full-banner">
-        <div class="banner-left">
-            {logo_html}
-            <div>
-                <div class="banner-title">LogicLedger Systems — {user['display_name']}</div>
-                <div class="banner-sub"><span class="role-pill">{role_label}</span> Contract-to-Cash &amp; Service Operations Intelligence</div>
-            </div>
-        </div>
-    </div>
-""", unsafe_allow_html=True)
+st.markdown(
+    f'<div class="full-banner"><div class="banner-left">{logo_html}<div>'
+    f'<div class="banner-title">LogicLedger Systems — {user["display_name"]}</div>'
+    f'<div class="banner-sub"><span class="role-pill">{role_label}</span> Contract-to-Cash &amp; Service Operations Intelligence</div>'
+    f'</div></div></div>',
+    unsafe_allow_html=True
+)
 
-# Right-aligned Profile Dropdown Bar directly below banner
 _, prof_col = st.columns([6.5, 1.3])
 with prof_col:
     with st.popover(f"👤 {user['display_name'].split()[0]}", use_container_width=True):
@@ -224,7 +218,7 @@ with prof_col:
         st.markdown("**🖼️ Company / Client Logo**")
         logo_file = st.file_uploader("Upload Logo (PNG/JPG)", type=["png", "jpg", "jpeg"], label_visibility="collapsed", key="prof_logo_up")
         if logo_file is not None:
-            if st.button("Save Logo", type="primary", use_container_width=True):
+            if st.button("Save Logo", type="primary", use_container_width=True, key="save_logo_btn"):
                 from shared.db import upload_company_logo
                 new_url = upload_company_logo(logo_file.getvalue(), logo_file.name, user["login_id"])
                 st.session_state.auth_user["logo_url"] = new_url
@@ -232,7 +226,7 @@ with prof_col:
                 st.rerun()
 
         st.divider()
-        if st.button("🚪 Logout", type="secondary", use_container_width=True):
+        if st.button("🚪 Logout", type="secondary", use_container_width=True, key="nav_logout_btn"):
             st.session_state.logged_out = True
             st.session_state.auth_user = None
             cookie_manager.set("ll_session", "", max_age=0)
@@ -240,27 +234,6 @@ with prof_col:
             st.rerun()
 
 
-top_left, top_right = st.columns([5.2, 1])
-
-with top_left:
-    role_label = user["role"].upper()
-    st.markdown(f"""
-        <div class="brand-header" style="margin-bottom: 0;">
-            <h2>LogicLedger Systems — {user['display_name']}</h2>
-            <p><span class="role-pill">{role_label}</span> Contract-to-Cash &amp; Service Operations Intelligence</p>
-        </div>
-    """, unsafe_allow_html=True)
-
-with top_right:
-    st.markdown("<div style='height: 20px;'></div>", unsafe_allow_html=True)
-    if st.button("🚪 Logout", use_container_width=True, type="secondary"):
-        st.session_state.logged_out = True
-        st.session_state.auth_user = None
-        cookie_manager.set("ll_session", "", max_age=0)
-        time.sleep(0.35)
-        st.rerun()
-
-st.markdown("<div style='height: 14px;'></div>", unsafe_allow_html=True)
 
 if user["role"] == "admin":
     t_approvals, t_alloc, t_ts_app, t_reports, t_team, t_billing_bi = st.tabs([
