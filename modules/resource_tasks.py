@@ -3,11 +3,12 @@ import pandas as pd
 from datetime import date
 from shared.db import get_supabase, create_user, get_all_users, ensure_global_allocation
 from shared.excel_io import render_excel_io_bar
+from shared.mailer import send_welcome_credentials
 
 
 def render_team_management():
     st.subheader("Team & User Directory")
-    st.caption("Enable Timesheet Entry for any staff member (Employee, PM, or Admin) who logs weekly hours.")
+    st.caption("New users automatically receive a welcome email with credentials and a first-login password reset prompt.")
 
     users = get_all_users()
     df_u = pd.DataFrame(users) if users else pd.DataFrame()
@@ -21,26 +22,35 @@ def render_team_management():
             r_role = str(r["role"]).strip().lower()
             ts_raw = str(r.get("timesheet_enabled", "Yes")).strip().lower()
             ts_flag = False if r_role == "client" else (ts_raw in ["yes", "true", "1"])
+            u_email = str(r["email"]).strip().lower() if pd.notna(r.get("email")) else None
             c_name = str(r["client_name"]).strip() if pd.notna(r.get("client_name")) else None
             l_url = str(r["looker_embed_url"]).strip() if pd.notna(r.get("looker_embed_url")) else None
+            temp_pwd = str(r["password"]).strip()
+            f_name = str(r["full_name"]).strip()
+
             create_user(
                 login_id=lid,
-                password=str(r["password"]).strip(),
-                full_name=str(r["full_name"]).strip(),
+                password=temp_pwd,
+                full_name=f_name,
                 role=r_role,
                 client_name=c_name,
                 looker_url=l_url,
-                timesheet_enabled=ts_flag
+                timesheet_enabled=ts_flag,
+                email=u_email,
+                must_reset=True
             )
+            if u_email and "@" in u_email:
+                send_welcome_credentials(u_email, f_name, lid, temp_pwd, r_role)
             count += 1
         return count
 
     render_excel_io_bar(
         tab_key="team_users",
-        template_columns=["login_id", "full_name", "role", "timesheet_enabled", "password", "client_name", "looker_embed_url"],
+        template_columns=["login_id", "full_name", "email", "role", "timesheet_enabled", "password", "client_name", "looker_embed_url"],
         sample_row={
             "login_id": "priya.k",
             "full_name": "Priya Kumar",
+            "email": "priya@agency.com",
             "role": "employee",
             "timesheet_enabled": "Yes",
             "password": "TempPass@2026",
@@ -53,36 +63,45 @@ def render_team_management():
     )
 
     with st.form("add_user_form", clear_on_submit=True):
-        c1, c2, c3, c4, c5 = st.columns([1.2, 1.4, 1, 1, 1.2])
+        c1, c2, c3 = st.columns([1.2, 1.4, 1.5])
         with c1:
             login_id = st.text_input("Login ID *", placeholder="e.g., priya.k")
         with c2:
             full_name = st.text_input("Full Name *", placeholder="e.g., Priya Kumar")
         with c3:
-            role = st.selectbox("Role *", ["employee", "pm", "admin", "client"])
-        with c4:
-            ts_enabled_choice = st.selectbox("Timesheet Enabled? *", ["Yes", "No"])
-        with c5:
-            password = st.text_input("Initial Password *", type="password", placeholder="••••••••")
+            user_email = st.text_input("Official Email * (For Credentials & Reset)", placeholder="e.g., priya@company.com")
 
-        c6, c7 = st.columns(2)
+        c4, c5, c6 = st.columns([1.2, 1.2, 1.5])
+        with c4:
+            role = st.selectbox("Role *", ["employee", "pm", "admin", "client"])
+        with c5:
+            ts_enabled_choice = st.selectbox("Timesheet Enabled? *", ["Yes", "No"])
         with c6:
-            client_name = st.text_input("Client Company Name (Only if Role = client)", placeholder="e.g., Apex Digital")
+            password = st.text_input("Temporary Password *", type="password", placeholder="••••••••")
+
+        c7, c8 = st.columns(2)
         with c7:
+            client_name = st.text_input("Client Company Name (Only if Role = client)", placeholder="e.g., Apex Digital")
+        with c8:
             looker_url = st.text_input("Looker Studio Embed URL (Only if Role = client)", placeholder="https://google.com...")
 
-        if st.form_submit_button("Create / Update User", type="primary"):
+        if st.form_submit_button("Create User & Send Credentials Email", type="primary"):
             if not login_id.strip() or not full_name.strip() or not password.strip():
-                st.error("Login ID, Full Name, and Password are required.")
+                st.error("Login ID, Full Name, and Temporary Password are required.")
             else:
                 ts_bool = False if role == "client" else (ts_enabled_choice == "Yes")
-                create_user(login_id, password, full_name, role, client_name, looker_url, ts_bool)
-                st.success(f"User '{full_name}' ({role.upper()} | Timesheet: {'Enabled' if ts_bool else 'Disabled'}) saved!")
+                create_user(login_id, password, full_name, role, client_name, looker_url, ts_bool, user_email, must_reset=True)
+                ok, msg = send_welcome_credentials(user_email.strip(), full_name.strip(), login_id.strip().lower(), password.strip(), role)
+                if ok:
+                    st.success(f"User '{full_name}' created & welcome email sent to {user_email}!")
+                else:
+                    st.warning(f"User '{full_name}' created, but email was not sent ({msg}). Share credentials manually or check SMTP settings.")
                 st.rerun()
 
     if not df_u.empty:
-        cols = [c for c in ["login_id", "full_name", "role", "timesheet_enabled", "client_name", "is_active"] if c in df_u.columns]
+        cols = [c for c in ["login_id", "full_name", "email", "role", "timesheet_enabled", "must_reset_password", "is_active"] if c in df_u.columns]
         st.dataframe(df_u[cols], use_container_width=True, hide_index=True)
+
 
 
         
