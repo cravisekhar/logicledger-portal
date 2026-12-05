@@ -7,7 +7,7 @@ from shared.excel_io import render_excel_io_bar
 
 def render_team_management():
     st.subheader("Team & User Directory")
-    st.caption("Employees and PMs automatically receive access to the Global Internal Project (Leave, Holidays, Meetings).")
+    st.caption("Enable Timesheet Entry for any staff member (Employee, PM, or Admin) who logs weekly hours.")
 
     users = get_all_users()
     df_u = pd.DataFrame(users) if users else pd.DataFrame()
@@ -18,26 +18,31 @@ def render_team_management():
             lid = str(r["login_id"]).strip().lower()
             if not lid or lid == "nan":
                 continue
+            r_role = str(r["role"]).strip().lower()
+            ts_raw = str(r.get("timesheet_enabled", "Yes")).strip().lower()
+            ts_flag = False if r_role == "client" else (ts_raw in ["yes", "true", "1"])
             c_name = str(r["client_name"]).strip() if pd.notna(r.get("client_name")) else None
             l_url = str(r["looker_embed_url"]).strip() if pd.notna(r.get("looker_embed_url")) else None
             create_user(
                 login_id=lid,
                 password=str(r["password"]).strip(),
                 full_name=str(r["full_name"]).strip(),
-                role=str(r["role"]).strip().lower(),
+                role=r_role,
                 client_name=c_name,
-                looker_url=l_url
+                looker_url=l_url,
+                timesheet_enabled=ts_flag
             )
             count += 1
         return count
 
     render_excel_io_bar(
         tab_key="team_users",
-        template_columns=["login_id", "full_name", "role", "password", "client_name", "looker_embed_url"],
+        template_columns=["login_id", "full_name", "role", "timesheet_enabled", "password", "client_name", "looker_embed_url"],
         sample_row={
             "login_id": "priya.k",
             "full_name": "Priya Kumar",
             "role": "employee",
+            "timesheet_enabled": "Yes",
             "password": "TempPass@2026",
             "client_name": "",
             "looker_embed_url": ""
@@ -48,33 +53,38 @@ def render_team_management():
     )
 
     with st.form("add_user_form", clear_on_submit=True):
-        c1, c2, c3, c4 = st.columns(4)
+        c1, c2, c3, c4, c5 = st.columns([1.2, 1.4, 1, 1, 1.2])
         with c1:
             login_id = st.text_input("Login ID *", placeholder="e.g., priya.k")
         with c2:
             full_name = st.text_input("Full Name *", placeholder="e.g., Priya Kumar")
         with c3:
-            role = st.selectbox("Role *", ["employee", "pm", "client", "admin"])
+            role = st.selectbox("Role *", ["employee", "pm", "admin", "client"])
         with c4:
+            ts_enabled_choice = st.selectbox("Timesheet Enabled? *", ["Yes", "No"])
+        with c5:
             password = st.text_input("Initial Password *", type="password", placeholder="••••••••")
 
-        c5, c6 = st.columns(2)
-        with c5:
-            client_name = st.text_input("Client Company Name (Only if Role = client)", placeholder="e.g., Apex Digital")
+        c6, c7 = st.columns(2)
         with c6:
+            client_name = st.text_input("Client Company Name (Only if Role = client)", placeholder="e.g., Apex Digital")
+        with c7:
             looker_url = st.text_input("Looker Studio Embed URL (Only if Role = client)", placeholder="https://google.com...")
 
         if st.form_submit_button("Create / Update User", type="primary"):
             if not login_id.strip() or not full_name.strip() or not password.strip():
                 st.error("Login ID, Full Name, and Password are required.")
             else:
-                create_user(login_id, password, full_name, role, client_name, looker_url)
-                st.success(f"User '{full_name}' ({role.upper()}) saved! Global Internal project auto-assigned.")
+                ts_bool = False if role == "client" else (ts_enabled_choice == "Yes")
+                create_user(login_id, password, full_name, role, client_name, looker_url, ts_bool)
+                st.success(f"User '{full_name}' ({role.upper()} | Timesheet: {'Enabled' if ts_bool else 'Disabled'}) saved!")
                 st.rerun()
 
     if not df_u.empty:
-        cols = [c for c in ["login_id", "full_name", "role", "client_name", "is_active"] if c in df_u.columns]
+        cols = [c for c in ["login_id", "full_name", "role", "timesheet_enabled", "client_name", "is_active"] if c in df_u.columns]
         st.dataframe(df_u[cols], use_container_width=True, hide_index=True)
+
+        
 def render_tasks_and_allocations(user_role: str, current_login_id: str):
     sb = get_supabase()
     tab_tasks, tab_alloc = st.tabs(["Global & Project Tasks", "Resource Allocation"])
