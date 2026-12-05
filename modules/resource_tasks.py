@@ -98,28 +98,25 @@ def render_team_management():
                     st.warning(f"User '{full_name}' created, but email was not sent ({msg}). Share credentials manually or check SMTP settings.")
                 st.rerun()
 
-        if not df_u.empty:
-        st.markdown("### Team & User Directory *(Click any row to edit)*")
+    if not df_u.empty:
+        st.markdown("### Team & User Directory")
         disp_cols = [c for c in ["login_id", "full_name", "email", "role", "timesheet_enabled", "client_name", "is_active"] if c in df_u.columns]
-        event_u = st.dataframe(
-            df_u[disp_cols],
-            use_container_width=True,
-            hide_index=True,
-            on_select="rerun",
-            selection_mode="single-row",
-            key="ro_users_table"
-        )
-        sel_rows_u = event_u.selection.rows if event_u and event_u.selection else []
-        if sel_rows_u:
-            u_rec = df_u.iloc[sel_rows_u[0]]
+        st.dataframe(df_u[disp_cols], use_container_width=True, hide_index=True)
+
+        user_choices = ["— Select a user to edit —"] + [f"{r['full_name']} ({r['login_id']})" for _, r in df_u.iterrows()]
+        picked_u = st.selectbox("✏️ Edit User Details", user_choices, key="pick_user_to_edit")
+        if picked_u != "— Select a user to edit —":
+            sel_lid = picked_u.split("(")[-1].rstrip(")")
+            u_rec = df_u[df_u["login_id"] == sel_lid].iloc[0]
             with st.container(border=True):
-                st.markdown(f"#### ✏️ Edit User: `{u_rec['login_id']}`")
-                with st.form(f"edit_user_form_{u_rec['login_id']}"):
+                st.markdown(f"#### Editing: `{u_rec['login_id']}`")
+                with st.form(f"edit_user_form_{sel_lid}"):
                     ec1, ec2, ec3, ec4 = st.columns([1.4, 1.5, 1, 1])
                     with ec1:
                         e_name = st.text_input("Full Name", value=str(u_rec.get("full_name") or ""))
                     with ec2:
-                        e_email = st.text_input("Official Email", value=str(u_rec.get("email") or ""))
+                        raw_em = str(u_rec.get("email") or "")
+                        e_email = st.text_input("Official Email", value="" if raw_em == "None" else raw_em)
                     with ec3:
                         roles_list = ["employee", "pm", "admin", "client"]
                         cur_role = str(u_rec.get("role", "employee")).lower()
@@ -129,16 +126,17 @@ def render_team_management():
 
                     ec5, ec6, ec7 = st.columns([1.5, 2, 0.8])
                     with ec5:
-                        e_client = st.text_input("Client Company (If client)", value=str(u_rec.get("client_name") or ""))
+                        raw_cl = str(u_rec.get("client_name") or "")
+                        e_client = st.text_input("Client Company (If client)", value="" if raw_cl == "None" else raw_cl)
                     with ec6:
-                        e_looker = st.text_input("Looker Embed URL (If client)", value=str(u_rec.get("looker_embed_url") or ""))
+                        raw_lk = str(u_rec.get("looker_embed_url") or "")
+                        e_looker = st.text_input("Looker Embed URL (If client)", value="" if raw_lk == "None" else raw_lk)
                     with ec7:
                         st.markdown("<div style='height: 28px;'></div>", unsafe_allow_html=True)
                         e_active = st.checkbox("Active", value=bool(u_rec.get("is_active", True)))
 
                     if st.form_submit_button("💾 Save User Update", type="primary"):
                         sb = get_supabase()
-                        lid = str(u_rec["login_id"]).strip().lower()
                         ts_flag = False if e_role == "client" else e_ts
                         sb.table("ll_users").update({
                             "full_name": e_name.strip(),
@@ -148,11 +146,12 @@ def render_team_management():
                             "client_name": e_client.strip() if e_client.strip() else None,
                             "looker_embed_url": e_looker.strip() if e_looker.strip() else None,
                             "is_active": e_active
-                        }).eq("login_id", lid).execute()
+                        }).eq("login_id", sel_lid).execute()
                         if ts_flag and e_role != "client":
-                            ensure_global_allocation(lid)
+                            ensure_global_allocation(sel_lid)
                         st.success(f"Updated '{e_name}'!")
                         st.rerun()
+
 
 
 
