@@ -87,35 +87,55 @@ def verify_token(token: str):
 st.markdown("""
     <style>
     [data-testid="stToolbar"] { visibility: hidden !important; display: none !important; }
-    [data-testid="stHeader"] { background: transparent !important; height: 0px !important; }
+    [data-testid="stHeader"] { display: none !important; }
     [data-testid="stDecoration"] { display: none !important; }
     #MainMenu { visibility: hidden !important; }
     footer { visibility: hidden !important; }
 
-    .block-container { padding-top: 1.4rem; max-width: 1400px; }
-    .brand-header {
-        background: linear-gradient(135deg, #090D16 0%, #111827 60%, #064E3B 100%);
-        padding: 20px 28px;
-        border-radius: 14px;
-        border-left: 5px solid #10B981;
-        box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
-        margin-bottom: 18px;
+    /* Full-bleed edge-to-edge layout with zero top whitespace */
+    .block-container {
+        padding-top: 0rem !important;
+        padding-left: 0rem !important;
+        padding-right: 0rem !important;
+        max-width: 100% !important;
     }
-    .brand-header h2 { color: #FFFFFF; margin: 0; font-size: 1.5rem; font-weight: 700; }
-    .brand-header p { color: #CBD5E1; margin: 5px 0 0 0; font-size: 0.9rem; }
+    .full-banner {
+        width: 100%;
+        background: linear-gradient(135deg, #090D16 0%, #111827 65%, #064E3B 100%);
+        padding: 16px 32px;
+        border-bottom: 3px solid #10B981;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        box-shadow: 0 4px 14px rgba(0, 0, 0, 0.14);
+    }
+    .banner-left { display: flex; align-items: center; gap: 16px; }
+    .client-logo-img {
+        height: 44px;
+        max-width: 150px;
+        object-fit: contain;
+        background: #FFFFFF;
+        padding: 4px 8px;
+        border-radius: 8px;
+    }
+    .banner-title { color: #FFFFFF; margin: 0; font-size: 1.35rem; font-weight: 700; }
+    .banner-sub { color: #CBD5E1; margin: 3px 0 0 0; font-size: 0.85rem; }
     .role-pill {
         display: inline-block;
         background: rgba(16, 185, 129, 0.18);
         color: #34D399;
         border: 1px solid rgba(16, 185, 129, 0.4);
-        padding: 2px 10px;
+        padding: 1px 10px;
         border-radius: 999px;
-        font-size: 0.75rem;
+        font-size: 0.72rem;
         font-weight: 600;
         margin-right: 8px;
     }
+    /* Add comfortable side padding back to main content below banner */
+    .main-workspace { padding: 0 28px; }
     </style>
 """, unsafe_allow_html=True)
+
 
 if "auth_user" not in st.session_state:
     st.session_state.auth_user = None
@@ -176,6 +196,50 @@ if st.session_state.auth_user is None:
 
     st.stop()
 user = st.session_state.auth_user
+
+user = st.session_state.auth_user
+role_label = user["role"].upper()
+logo_html = f'<img src="{user["logo_url"]}" class="client-logo-img" alt="Logo" />' if user.get("logo_url") else ""
+
+st.markdown(f"""
+    <div class="full-banner">
+        <div class="banner-left">
+            {logo_html}
+            <div>
+                <div class="banner-title">LogicLedger Systems — {user['display_name']}</div>
+                <div class="banner-sub"><span class="role-pill">{role_label}</span> Contract-to-Cash &amp; Service Operations Intelligence</div>
+            </div>
+        </div>
+    </div>
+""", unsafe_allow_html=True)
+
+# Right-aligned Profile Dropdown Bar directly below banner
+_, prof_col = st.columns([6.5, 1.3])
+with prof_col:
+    with st.popover(f"👤 {user['display_name'].split()[0]}", use_container_width=True):
+        st.markdown(f"**{user['display_name']}**")
+        st.caption(f"Role: `{role_label}` | ID: `{user['login_id']}`")
+        st.divider()
+
+        st.markdown("**🖼️ Company / Client Logo**")
+        logo_file = st.file_uploader("Upload Logo (PNG/JPG)", type=["png", "jpg", "jpeg"], label_visibility="collapsed", key="prof_logo_up")
+        if logo_file is not None:
+            if st.button("Save Logo", type="primary", use_container_width=True):
+                from shared.db import upload_company_logo
+                new_url = upload_company_logo(logo_file.getvalue(), logo_file.name, user["login_id"])
+                st.session_state.auth_user["logo_url"] = new_url
+                st.success("Logo updated!")
+                st.rerun()
+
+        st.divider()
+        if st.button("🚪 Logout", type="secondary", use_container_width=True):
+            st.session_state.logged_out = True
+            st.session_state.auth_user = None
+            cookie_manager.set("ll_session", "", max_age=0)
+            time.sleep(0.35)
+            st.rerun()
+
+
 top_left, top_right = st.columns([5.2, 1])
 
 with top_left:
