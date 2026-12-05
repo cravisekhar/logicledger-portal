@@ -98,9 +98,61 @@ def render_team_management():
                     st.warning(f"User '{full_name}' created, but email was not sent ({msg}). Share credentials manually or check SMTP settings.")
                 st.rerun()
 
-    if not df_u.empty:
-        cols = [c for c in ["login_id", "full_name", "email", "role", "timesheet_enabled", "must_reset_password", "is_active"] if c in df_u.columns]
-        st.dataframe(df_u[cols], use_container_width=True, hide_index=True)
+        if not df_u.empty:
+        st.markdown("### Team & User Directory *(Click any row to edit)*")
+        disp_cols = [c for c in ["login_id", "full_name", "email", "role", "timesheet_enabled", "client_name", "is_active"] if c in df_u.columns]
+        event_u = st.dataframe(
+            df_u[disp_cols],
+            use_container_width=True,
+            hide_index=True,
+            on_select="rerun",
+            selection_mode="single-row",
+            key="ro_users_table"
+        )
+        sel_rows_u = event_u.selection.rows if event_u and event_u.selection else []
+        if sel_rows_u:
+            u_rec = df_u.iloc[sel_rows_u[0]]
+            with st.container(border=True):
+                st.markdown(f"#### ✏️ Edit User: `{u_rec['login_id']}`")
+                with st.form(f"edit_user_form_{u_rec['login_id']}"):
+                    ec1, ec2, ec3, ec4 = st.columns([1.4, 1.5, 1, 1])
+                    with ec1:
+                        e_name = st.text_input("Full Name", value=str(u_rec.get("full_name") or ""))
+                    with ec2:
+                        e_email = st.text_input("Official Email", value=str(u_rec.get("email") or ""))
+                    with ec3:
+                        roles_list = ["employee", "pm", "admin", "client"]
+                        cur_role = str(u_rec.get("role", "employee")).lower()
+                        e_role = st.selectbox("Role", roles_list, index=roles_list.index(cur_role) if cur_role in roles_list else 0)
+                    with ec4:
+                        e_ts = st.checkbox("Timesheet Enabled", value=bool(u_rec.get("timesheet_enabled", True)))
+
+                    ec5, ec6, ec7 = st.columns([1.5, 2, 0.8])
+                    with ec5:
+                        e_client = st.text_input("Client Company (If client)", value=str(u_rec.get("client_name") or ""))
+                    with ec6:
+                        e_looker = st.text_input("Looker Embed URL (If client)", value=str(u_rec.get("looker_embed_url") or ""))
+                    with ec7:
+                        st.markdown("<div style='height: 28px;'></div>", unsafe_allow_html=True)
+                        e_active = st.checkbox("Active", value=bool(u_rec.get("is_active", True)))
+
+                    if st.form_submit_button("💾 Save User Update", type="primary"):
+                        sb = get_supabase()
+                        lid = str(u_rec["login_id"]).strip().lower()
+                        ts_flag = False if e_role == "client" else e_ts
+                        sb.table("ll_users").update({
+                            "full_name": e_name.strip(),
+                            "email": e_email.strip().lower() if "@" in e_email else None,
+                            "role": e_role,
+                            "timesheet_enabled": ts_flag,
+                            "client_name": e_client.strip() if e_client.strip() else None,
+                            "looker_embed_url": e_looker.strip() if e_looker.strip() else None,
+                            "is_active": e_active
+                        }).eq("login_id", lid).execute()
+                        if ts_flag and e_role != "client":
+                            ensure_global_allocation(lid)
+                        st.success(f"Updated '{e_name}'!")
+                        st.rerun()
 
 
 
@@ -179,8 +231,51 @@ def render_tasks_and_allocations(user_role: str, current_login_id: str):
                     st.success(f"Task '{task_name}' added!")
                     st.rerun()
 
-        if not df_tasks_export.empty:
-            st.dataframe(df_tasks_export, use_container_width=True, hide_index=True)
+        if tasks:
+            st.markdown("### Task Master *(Click any row to edit)*")
+            t_rows = []
+            for t in tasks:
+                p_info = t.get("ll_projects")
+                t_rows.append({
+                    "task_id": t["task_id"],
+                    "Scope": p_info["project_code"] if p_info else "GLOBAL",
+                    "Task Name": t["task_name"],
+                    "Billable": bool(t["is_billable"]),
+                    "Active": bool(t.get("is_active", True))
+                })
+            df_t_ro = pd.DataFrame(t_rows)
+            event_t = st.dataframe(
+                df_t_ro.drop(columns=["task_id"]),
+                use_container_width=True,
+                hide_index=True,
+                on_select="rerun",
+                selection_mode="single-row",
+                key="ro_tasks_table"
+            )
+            sel_rows_t = event_t.selection.rows if event_t and event_t.selection else []
+            if sel_rows_t:
+                t_rec = df_t_ro.iloc[sel_rows_t[0]]
+                with st.container(border=True):
+                    st.markdown(f"#### ✏️ Edit Task: `{t_rec['Task Name']}` ({t_rec['Scope']})")
+                    with st.form(f"edit_task_form_{t_rec['task_id']}"):
+                        tc1, tc2, tc3 = st.columns([2.5, 1, 1])
+                        with tc1:
+                            et_name = st.text_input("Task Name", value=str(t_rec["Task Name"]))
+                        with tc2:
+                            st.markdown("<div style='height: 28px;'></div>", unsafe_allow_html=True)
+                            et_bill = st.checkbox("Billable?", value=bool(t_rec["Billable"]))
+                        with tc3:
+                            st.markdown("<div style='height: 28px;'></div>", unsafe_allow_html=True)
+                            et_act = st.checkbox("Active?", value=bool(t_rec["Active"]))
+
+                        if st.form_submit_button("💾 Save Task Update", type="primary"):
+                            sb.table("ll_tasks").update({
+                                "task_name": et_name.strip(),
+                                "is_billable": et_bill,
+                                "is_active": et_act
+                            }).eq("task_id", int(t_rec["task_id"])).execute()
+                            st.success("Task updated!")
+                            st.rerun()
 
     with tab_alloc:
         st.subheader("Allocate Resources to Active Projects")
@@ -289,5 +384,55 @@ def render_tasks_and_allocations(user_role: str, current_login_id: str):
 
         st.markdown("---")
         st.markdown("### Active Resource Allocations")
-        if not df_alloc_export.empty:
-            st.dataframe(df_alloc_export, use_container_width=True, hide_index=True)
+        if allocs:
+            st.markdown("### Active Resource Allocations *(Click any row to edit rates/caps)*")
+            al_rows = []
+            for a in allocs:
+                p = a.get("ll_projects") or {}
+                al_rows.append({
+                    "alloc_id": a["alloc_id"],
+                    "Project": f"{p.get('project_code')} — {p.get('project_name')}",
+                    "Employee": a["employee_login_id"],
+                    "Bill Rate/Hr": float(a["bill_rate"]),
+                    "Cost Rate/Hr": float(a["cost_rate"]),
+                    "Weekly Cap": float(a["weekly_cap_hrs"]),
+                    "Start Date": str(a.get("start_date") or ""),
+                    "End Date": str(a.get("end_date") or "")
+                })
+            df_al_ro = pd.DataFrame(al_rows)
+            event_al = st.dataframe(
+                df_al_ro.drop(columns=["alloc_id"]),
+                use_container_width=True,
+                hide_index=True,
+                on_select="rerun",
+                selection_mode="single-row",
+                key="ro_allocs_table"
+            )
+            sel_rows_al = event_al.selection.rows if event_al and event_al.selection else []
+            if sel_rows_al:
+                al_rec = df_al_ro.iloc[sel_rows_al[0]]
+                with st.container(border=True):
+                    st.markdown(f"#### ✏️ Edit Allocation: `{al_rec['Employee']}` on `{al_rec['Project']}`")
+                    with st.form(f"edit_alloc_form_{al_rec['alloc_id']}"):
+                        ac1, ac2, ac3, ac4, ac5 = st.columns(5)
+                        with ac1:
+                            ea_bill = st.number_input("Bill Rate/Hr", value=float(al_rec["Bill Rate/Hr"]), step=100.0)
+                        with ac2:
+                            ea_cost = st.number_input("Cost Rate/Hr", value=float(al_rec["Cost Rate/Hr"]), step=50.0)
+                        with ac3:
+                            ea_cap = st.number_input("Weekly Cap Hrs", value=float(al_rec["Weekly Cap"]), step=5.0)
+                        with ac4:
+                            ea_start = st.text_input("Start (YYYY-MM-DD)", value=str(al_rec["Start Date"]))
+                        with ac5:
+                            ea_end = st.text_input("End (YYYY-MM-DD)", value=str(al_rec["End Date"]))
+
+                        if st.form_submit_button("💾 Save Allocation Update", type="primary"):
+                            sb.table("ll_allocations").update({
+                                "bill_rate": ea_bill,
+                                "cost_rate": ea_cost,
+                                "weekly_cap_hrs": ea_cap,
+                                "start_date": ea_start[:10] if ea_start.strip() else None,
+                                "end_date": ea_end[:10] if ea_end.strip() else None
+                            }).eq("alloc_id", int(al_rec["alloc_id"])).execute()
+                            st.success("Allocation updated!")
+                            st.rerun()
