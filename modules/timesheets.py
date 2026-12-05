@@ -10,13 +10,10 @@ def get_monday(d: date) -> date:
 
 
 def render_employee_timesheet(employee_login_id: str, employee_name: str):
-    """Employee Screen: Weekly Timesheet Grid (Draft -> Submit -> Locked on Approval)."""
     sb = get_supabase()
     ensure_global_allocation(employee_login_id)
+    st.subheader(f"Weekly Timesheet — {employee_name}")
 
-    st.subheader(f"🗓️ Weekly Timesheet — {employee_name}")
-
-    # Week Selector (Defaults to current week's Monday)
     c1, c2 = st.columns([1, 3])
     with c1:
         picked_date = st.date_input("Select Any Day in Week", value=date.today())
@@ -24,9 +21,8 @@ def render_employee_timesheet(employee_login_id: str, employee_name: str):
         week_end = week_start + timedelta(days=6)
     with c2:
         st.markdown("<div style='height: 28px;'></div>", unsafe_allow_html=True)
-        st.info(f"**Active Timesheet Week:** `{week_start.strftime('%d %b %Y')}` (Mon) → `{week_end.strftime('%d %b %Y')}` (Sun)")
+        st.info(f"Active Week: {week_start.strftime('%d %b %Y')} (Mon) to {week_end.strftime('%d %b %Y')} (Sun)")
 
-    # Fetch or create weekly header
     wk_res = sb.table("ll_timesheets").select("*").eq("employee_login_id", employee_login_id).eq("week_start_date", str(week_start)).execute().data
     if wk_res:
         wk = wk_res[0]
@@ -40,17 +36,15 @@ def render_employee_timesheet(employee_login_id: str, employee_name: str):
     status = wk["status"]
     is_locked = status in ["Submitted", "Approved"]
 
-    # Status Banner
     if status == "Approved":
-        st.success(f"🔒 **APPROVED & LOCKED** — Verified by `{wk.get('reviewed_by')}`. This timesheet is finalized for billing.")
+        st.success(f"APPROVED & LOCKED — Verified by {wk.get('reviewed_by')}. Finalized for billing.")
     elif status == "Submitted":
-        st.warning("⏳ **SUBMITTED FOR APPROVAL** — Locked while awaiting Project Manager review.")
+        st.warning("SUBMITTED FOR APPROVAL — Locked while awaiting Project Manager review.")
     elif status == "Rejected":
-        st.error(f"↩️ **REJECTED BY PM — ACTION REQUIRED:** {wk.get('pm_remarks', 'Please review and resubmit.')}")
+        st.error(f"REJECTED BY PM — ACTION REQUIRED: {wk.get('pm_remarks', 'Please review and resubmit.')}")
     else:
-        st.caption("Status: **Draft** — Add project/task rows below, save your progress anytime, and click Submit at week-end.")
+        st.caption("Status: Draft — Add project/task rows below, save anytime, and click Submit at week-end.")
 
-    # Load Employee's Allocated Projects
     allocs = sb.table("ll_allocations").select("*, ll_projects(*)").eq("employee_login_id", employee_login_id).execute().data or []
     valid_projects = [a["ll_projects"] for a in allocs if a.get("ll_projects") and a["ll_projects"].get("status") == "Active"]
 
@@ -59,13 +53,10 @@ def render_employee_timesheet(employee_login_id: str, employee_name: str):
         return
 
     proj_map = {f"{p['project_code']} — {p['project_name']}": p for p in valid_projects}
-
-    # Load All Active Tasks (Global + Project-specific)
     all_tasks = sb.table("ll_tasks").select("*").eq("is_active", True).execute().data or []
 
-    # Add New Line Item (Only when Draft or Rejected)
     if not is_locked:
-        with st.expander("➕ Add Project / Task Row to This Week", expanded=True):
+        with st.expander("Add Project / Task Row to This Week", expanded=True):
             r1, r2, r3 = st.columns([2, 2, 1])
             with r1:
                 sel_p_label = st.selectbox("Project *", list(proj_map.keys()), key=f"ts_p_{week_start}")
@@ -90,14 +81,11 @@ def render_employee_timesheet(employee_login_id: str, employee_name: str):
                     }).execute()
                     st.rerun()
 
-    # Fetch Current Week's Entries
     entries = sb.table("ll_timesheet_entries").select("*, ll_projects(project_code, project_name), ll_tasks(task_name, is_billable)").eq("week_id", wk["week_id"]).order("entry_id").execute().data or []
-
     if not entries:
         st.info("No rows added for this week yet. Use 'Add Project / Task Row' above to start logging hours.")
         return
 
-    # Build Editable DataFrame
     grid_rows = []
     for e in entries:
         p_info = e.get("ll_projects") or {}
@@ -107,20 +95,14 @@ def render_employee_timesheet(employee_login_id: str, employee_name: str):
             "Project": f"{p_info.get('project_code')} — {p_info.get('project_name')}",
             "Task": t_info.get("task_name"),
             "Type": "Billable" if t_info.get("is_billable") else "Non-Billable",
-            "Mon": float(e["mon_hrs"]),
-            "Tue": float(e["tue_hrs"]),
-            "Wed": float(e["wed_hrs"]),
-            "Thu": float(e["thu_hrs"]),
-            "Fri": float(e["fri_hrs"]),
-            "Sat": float(e["sat_hrs"]),
-            "Sun": float(e["sun_hrs"]),
-            "Notes": e.get("work_notes") or ""
+            "Mon": float(e["mon_hrs"]), "Tue": float(e["tue_hrs"]), "Wed": float(e["wed_hrs"]),
+            "Thu": float(e["thu_hrs"]), "Fri": float(e["fri_hrs"]), "Sat": float(e["sat_hrs"]),
+            "Sun": float(e["sun_hrs"]), "Notes": e.get("work_notes") or ""
         })
 
     df_grid = pd.DataFrame(grid_rows)
     df_grid["Total"] = df_grid[["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]].sum(axis=1)
 
-    # KPI Summary Strip
     billable_hrs = df_grid[df_grid["Type"] == "Billable"]["Total"].sum()
     non_bill_hrs = df_grid[df_grid["Type"] != "Billable"]["Total"].sum()
     k1, k2, k3 = st.columns(3)
@@ -131,16 +113,6 @@ def render_employee_timesheet(employee_login_id: str, employee_name: str):
     edited_df = st.data_editor(
         df_grid.drop(columns=["entry_id"]),
         disabled=["Project", "Task", "Type", "Total"] if not is_locked else True,
-        column_config={
-            "Mon": st.column_config.NumberColumn(min_value=0.0, max_value=24.0, step=0.5, format="%.1f"),
-            "Tue": st.column_config.NumberColumn(min_value=0.0, max_value=24.0, step=0.5, format="%.1f"),
-            "Wed": st.column_config.NumberColumn(min_value=0.0, max_value=24.0, step=0.5, format="%.1f"),
-            "Thu": st.column_config.NumberColumn(min_value=0.0, max_value=24.0, step=0.5, format="%.1f"),
-            "Fri": st.column_config.NumberColumn(min_value=0.0, max_value=24.0, step=0.5, format="%.1f"),
-            "Sat": st.column_config.NumberColumn(min_value=0.0, max_value=24.0, step=0.5, format="%.1f"),
-            "Sun": st.column_config.NumberColumn(min_value=0.0, max_value=24.0, step=0.5, format="%.1f"),
-            "Total": st.column_config.NumberColumn(format="%.1f hrs"),
-        },
         use_container_width=True,
         hide_index=True,
         key=f"editor_{wk['week_id']}"
@@ -149,22 +121,17 @@ def render_employee_timesheet(employee_login_id: str, employee_name: str):
     if not is_locked:
         b1, b2, _ = st.columns([1, 1.2, 2])
         with b1:
-            save_btn = st.button("💾 Save Draft", use_container_width=True)
+            save_btn = st.button("Save Draft", use_container_width=True)
         with b2:
-            submit_btn = st.button("🚀 Submit Weekly Timesheet", type="primary", use_container_width=True)
+            submit_btn = st.button("Submit Weekly Timesheet", type="primary", use_container_width=True)
 
         if save_btn or submit_btn:
             for idx, row in edited_df.iterrows():
                 eid = int(df_grid.loc[idx, "entry_id"])
                 sb.table("ll_timesheet_entries").update({
-                    "mon_hrs": float(row["Mon"]),
-                    "tue_hrs": float(row["Tue"]),
-                    "wed_hrs": float(row["Wed"]),
-                    "thu_hrs": float(row["Thu"]),
-                    "fri_hrs": float(row["Fri"]),
-                    "sat_hrs": float(row["Sat"]),
-                    "sun_hrs": float(row["Sun"]),
-                    "work_notes": str(row["Notes"])
+                    "mon_hrs": float(row["Mon"]), "tue_hrs": float(row["Tue"]), "wed_hrs": float(row["Wed"]),
+                    "thu_hrs": float(row["Thu"]), "fri_hrs": float(row["Fri"]), "sat_hrs": float(row["Sat"]),
+                    "sun_hrs": float(row["Sun"]), "work_notes": str(row["Notes"])
                 }).eq("entry_id", eid).execute()
 
             if submit_btn:
@@ -181,12 +148,9 @@ def render_employee_timesheet(employee_login_id: str, employee_name: str):
             else:
                 st.success("Draft saved!")
                 st.rerun()
-
-
 def render_pm_approvals(reviewer_login_id: str, user_role: str):
-    """PM & Admin Screen: Approve (Lock) or Reject Submitted Weekly Timesheets."""
     sb = get_supabase()
-    st.subheader("✅ Weekly Timesheet Approval Queue")
+    st.subheader("Weekly Timesheet Approval Queue")
 
     submitted = sb.table("ll_timesheets").select("*").eq("status", "Submitted").order("week_start_date").execute().data or []
     if not submitted:
@@ -202,3 +166,149 @@ def render_pm_approvals(reviewer_login_id: str, user_role: str):
         rows = []
         for e in entries:
             p = e.get("ll_projects") or {}
+            t = e.get("ll_tasks") or {}
+            tot = sum([float(e[d]) for d in ["mon_hrs", "tue_hrs", "wed_hrs", "thu_hrs", "fri_hrs", "sat_hrs", "sun_hrs"]])
+            rows.append({
+                "Project": f"{p.get('project_code')} — {p.get('project_name')}",
+                "Task": t.get("task_name"),
+                "Billable": "Yes" if t.get("is_billable") else "No",
+                "Mon": e["mon_hrs"], "Tue": e["tue_hrs"], "Wed": e["wed_hrs"],
+                "Thu": e["thu_hrs"], "Fri": e["fri_hrs"], "Sat": e["sat_hrs"], "Sun": e["sun_hrs"],
+                "Total": tot, "Notes": e.get("work_notes") or ""
+            })
+
+        df_sub = pd.DataFrame(rows)
+        tot_hrs = df_sub["Total"].sum() if not df_sub.empty else 0
+        bill_hrs = df_sub[df_sub["Billable"] == "Yes"]["Total"].sum() if not df_sub.empty else 0
+
+        with st.expander(f"{emp_name} — Week of {wk['week_start_date']} ({tot_hrs:.1f} hrs | {bill_hrs:.1f} billable)", expanded=True):
+            if not df_sub.empty:
+                st.dataframe(df_sub, use_container_width=True, hide_index=True)
+
+            with st.form(f"review_wk_{wk['week_id']}"):
+                remarks = st.text_input("PM Remarks (Required if rejecting)", placeholder="e.g., Approved / Please split Wednesday hours.")
+                c1, c2 = st.columns(2)
+                with c1:
+                    app_btn = st.form_submit_button("Approve & Lock Timesheet", type="primary", use_container_width=True)
+                with c2:
+                    rej_btn = st.form_submit_button("Reject & Send Back to Employee", use_container_width=True)
+
+                if app_btn:
+                    sb.table("ll_timesheets").update({
+                        "status": "Approved",
+                        "pm_remarks": remarks.strip() or "Approved",
+                        "reviewed_by": reviewer_login_id,
+                        "reviewed_at": datetime.now(timezone.utc).isoformat()
+                    }).eq("week_id", wk["week_id"]).execute()
+                    st.success(f"Approved & locked {emp_name}'s timesheet!")
+                    st.rerun()
+
+                if rej_btn:
+                    if not remarks.strip():
+                        st.error("Please enter remarks explaining why the timesheet is being returned.")
+                    else:
+                        sb.table("ll_timesheets").update({
+                            "status": "Rejected",
+                            "pm_remarks": remarks.strip(),
+                            "reviewed_by": reviewer_login_id,
+                            "reviewed_at": datetime.now(timezone.utc).isoformat()
+                        }).eq("week_id", wk["week_id"]).execute()
+                        st.warning(f"Returned {emp_name}'s timesheet for correction.")
+                        st.rerun()
+
+
+def render_timesheet_reports():
+    sb = get_supabase()
+    st.subheader("Timesheet & Utilization Intelligence Reports")
+
+    timesheets = sb.table("ll_timesheets").select("*").execute().data or []
+    entries = sb.table("ll_timesheet_entries").select("*, ll_projects(project_code, client_name, project_name, currency), ll_tasks(task_name, is_billable)").execute().data or []
+    allocs = sb.table("ll_allocations").select("*").execute().data or []
+    users_map = {u["login_id"]: u["full_name"] for u in (sb.table("ll_users").select("login_id, full_name").execute().data or [])}
+
+    if not entries:
+        st.info("No timesheet entries logged yet. Once employees submit hours, live utilization and billing reports will appear here.")
+        return
+
+    wk_map = {w["week_id"]: w for w in timesheets}
+    rate_map = {(a["project_id"], a["employee_login_id"]): float(a["bill_rate"]) for a in allocs}
+
+    flat_rows = []
+    for e in entries:
+        w = wk_map.get(e["week_id"], {})
+        p = e.get("ll_projects") or {}
+        t = e.get("ll_tasks") or {}
+        tot_hrs = sum([float(e[d]) for d in ["mon_hrs", "tue_hrs", "wed_hrs", "thu_hrs", "fri_hrs", "sat_hrs", "sun_hrs"]])
+        emp_id = w.get("employee_login_id", "")
+        rate = rate_map.get((e["project_id"], emp_id), 0.0) if t.get("is_billable") else 0.0
+
+        flat_rows.append({
+            "Week_Start": w.get("week_start_date"),
+            "Status": w.get("status"),
+            "Employee": users_map.get(emp_id, emp_id),
+            "Client": p.get("client_name"),
+            "Project": f"{p.get('project_code')} — {p.get('project_name')}",
+            "Task": t.get("task_name"),
+            "Billable": "Billable" if t.get("is_billable") else "Non-Billable",
+            "Hours": tot_hrs,
+            "Bill_Rate": rate,
+            "Billable_Amount": tot_hrs * rate,
+            "Notes": e.get("work_notes") or ""
+        })
+
+    df_rep = pd.DataFrame(flat_rows)
+    f1, f2, f3 = st.columns(3)
+    with f1:
+        status_filter = st.multiselect("Timesheet Status", ["Approved", "Submitted", "Draft", "Rejected"], default=["Approved", "Submitted"])
+    with f2:
+        client_filter = st.multiselect("Client", sorted(df_rep["Client"].dropna().unique()))
+    with f3:
+        emp_filter = st.multiselect("Employee", sorted(df_rep["Employee"].dropna().unique()))
+
+    view = df_rep.copy()
+    if status_filter:
+        view = view[view["Status"].isin(status_filter)]
+    if client_filter:
+        view = view[view["Client"].isin(client_filter)]
+    if emp_filter:
+        view = view[view["Employee"].isin(emp_filter)]
+
+    tot_h = view["Hours"].sum()
+    bill_h = view[view["Billable"] == "Billable"]["Hours"].sum()
+    util_pct = (bill_h / tot_h * 100) if tot_h > 0 else 0
+
+    k1, k2, k3, k4 = st.columns(4)
+    k1.metric("Total Logged Hours", f"{tot_h:,.1f} hrs")
+    k2.metric("Approved / Billable Hours", f"{bill_h:,.1f} hrs")
+    k3.metric("Billable Utilization %", f"{util_pct:.1f}%")
+    k4.metric("Earned Billable Value", f"₹{view['Billable_Amount'].sum():,.0f}")
+
+    c1, c2 = st.columns(2)
+    with c1:
+        fig_proj = px.bar(
+            view.groupby(["Project", "Billable"], as_index=False)["Hours"].sum(),
+            x="Project", y="Hours", color="Billable",
+            title="Hours Breakdown by Project",
+            color_discrete_map={"Billable": "#10B981", "Non-Billable": "#94A3B8"}
+        )
+        fig_proj.update_layout(height=340, margin=dict(l=10, r=10, t=40, b=10))
+        st.plotly_chart(fig_proj, use_container_width=True)
+
+    with c2:
+        fig_emp = px.bar(
+            view.groupby(["Employee", "Billable"], as_index=False)["Hours"].sum(),
+            x="Employee", y="Hours", color="Billable",
+            title="Team Utilization (Billable vs. Non-Billable)",
+            color_discrete_map={"Billable": "#0F172A", "Non-Billable": "#F59E0B"}
+        )
+        fig_emp.update_layout(height=340, margin=dict(l=10, r=10, t=40, b=10))
+        st.plotly_chart(fig_emp, use_container_width=True)
+
+    st.dataframe(view, use_container_width=True, hide_index=True)
+    st.download_button(
+        label="Download Filtered Timesheet Report (.csv)",
+        data=view.to_csv(index=False).encode("utf-8"),
+        file_name=f"LogicLedger_Timesheet_Report_{date.today()}.csv",
+        mime="text/csv",
+        type="primary"
+    )
