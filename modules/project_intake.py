@@ -245,23 +245,17 @@ def render_admin_project_approvals(admin_login_id: str):
 
     st.markdown("---")
     st.markdown("### Active & All Projects Master Ledger")
-        st.markdown("---")
-    st.markdown("### Active & All Projects Master Ledger *(Click any row to edit)*")
     if not df_all.empty:
-        p_cols = [c for c in ["project_id", "project_code", "client_name", "project_name", "billing_model", "contract_value", "cap_hours", "overage_rate", "tax_type", "status"] if c in df_all.columns]
-        event_p = st.dataframe(
-            df_all[p_cols].drop(columns=["project_id"]),
-            use_container_width=True,
-            hide_index=True,
-            on_select="rerun",
-            selection_mode="single-row",
-            key="ro_projects_table"
-        )
-        sel_rows_p = event_p.selection.rows if event_p and event_p.selection else []
-        if sel_rows_p:
-            p_rec = df_all.iloc[sel_rows_p[0]]
+        p_cols = [c for c in ["project_code", "client_name", "project_name", "billing_model", "contract_value", "cap_hours", "overage_rate", "tax_type", "status"] if c in df_all.columns]
+        st.dataframe(df_all[p_cols], use_container_width=True, hide_index=True)
+
+        proj_choices = ["— Select a project to edit —"] + [f"{r['project_code']} — {r['project_name']}" for _, r in df_all.iterrows()]
+        picked_p = st.selectbox("✏️ Edit Project Details", proj_choices, key="pick_proj_to_edit")
+        if picked_p != "— Select a project to edit —":
+            sel_code = picked_p.split(" — ")[0].strip()
+            p_rec = df_all[df_all["project_code"] == sel_code].iloc[0]
             with st.container(border=True):
-                st.markdown(f"#### ✏️ Edit Project: `{p_rec['project_code']}` — {p_rec['project_name']}")
+                st.markdown(f"#### Editing Project: `{sel_code}`")
                 with st.form(f"edit_proj_form_{p_rec['project_id']}"):
                     pc1, pc2, pc3, pc4 = st.columns(4)
                     with pc1:
@@ -300,6 +294,5 @@ def render_admin_project_approvals(admin_login_id: str):
                             "overage_rate": ep_ovg,
                             "tax_type": ep_tax
                         }).eq("project_id", int(p_rec["project_id"])).execute()
-                        st.success(f"Updated project '{p_rec['project_code']}'!")
+                        st.success(f"Updated project '{sel_code}'!")
                         st.rerun()
-
