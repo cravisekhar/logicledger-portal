@@ -5,12 +5,15 @@ import time
 import hashlib
 import hmac
 import extra_streamlit_components as stx
+import random
 
 from shared.db import get_supabase
 from modules.project_intake import render_pm_project_request, render_admin_project_approvals
 from modules.resource_tasks import render_team_management, render_tasks_and_allocations
 from modules.timesheets import render_employee_timesheet, render_pm_approvals, render_timesheet_reports
 from modules.dashboards import render_admin_dashboard, render_pm_dashboard, render_client_overview
+from shared.db import get_supabase, update_user_password, save_reset_otp
+from shared.mailer import send_password_reset_otp
 
 
 st.set_page_config(
@@ -55,13 +58,16 @@ def lookup_user(login_id: str, password: str = None):
             if password is None or password == u["password"]:
                 return {
                     "role": u["role"],
-                    "timesheet_enabled": bool(u.get("timesheet_enabled", True)),
                     "login_id": clean_id,
                     "display_name": u["full_name"],
+                    "email": u.get("email") or "",
                     "client_name": u.get("client_name") or u["full_name"],
                     "looker_url": u.get("looker_embed_url") or "",
-                    "logo_url": u.get("logo_url") or ""
+                    "logo_url": u.get("logo_url") or "",
+                    "timesheet_enabled": bool(u.get("timesheet_enabled", True)),
+                    "must_reset": bool(u.get("must_reset_password", False))
                 }
+
     except Exception:
         pass
 
@@ -179,7 +185,6 @@ def render_looker_iframe(embed_url: str):
         height=835
     )
 
-
 if st.session_state.auth_user is None:
     st.markdown("""
         <div class="brand-header">
@@ -188,28 +193,83 @@ if st.session_state.auth_user is None:
         </div>
     """, unsafe_allow_html=True)
 
-    _, center_col, _ = st.columns([1.2, 1.4, 1.2])
+    _, center_col, _ = st.columns([1.1, 1.5, 1.1])
     with center_col:
-        st.markdown("### 🔐 Workspace Sign In")
-        st.caption("Sign in with your Admin, Project Manager, Employee, or Client credentials.")
+        tab_login, tab_forgot = st.tabs(["🔐 Sign In", "🔑 Forgot Password"])
 
-        with st.form("login_form", clear_on_submit=False):
-            login_id = st.text_input("Login ID", placeholder="e.g., ravi@logicledgersystems.com or priya.k")
-            password = st.text_input("Password", type="password", placeholder="••••••••")
-            submitted = st.form_submit_button("Sign In to Workspace", type="primary", use_container_width=True)
+        with tab_login:
+            with st.form("login_form", clear_on_submit=False):
+                login_id = st.text_input("Login ID", placeholder="e.g., priya.k or ravi@logicledgersystems.com")
+                password = st.text_input("Password", type="password", placeholder="••••••••")
+                submitted = st.form_submit_button("Sign In to Workspace", type="primary", use_container_width=True)
 
-            if submitted:
-                matched = lookup_user(login_id, password)
-                if matched:
-                    st.session_state.logged_out = False
-                    st.session_state.auth_user = matched
-                    cookie_manager.set("ll_session", make_token(matched["role"], matched["login_id"]), max_age=7*24*3600)
-                    time.sleep(0.35)
-                    st.rerun()
-                else:
-                    st.error("Invalid Login ID or Password. Please try again.")
+                if submitted:
+                    matched = lookup_user(login_id, password)
+                    if matched:
+                        st.session_state.logged_out = False
+                        st.session_state.auth_user = matched
+                        cookie_manager.set("ll_session", make_token(matched["role"], matched["login_id"]), max_age=7*24*3600)
+                        time.sleep(0.35)
+                        st.rerun()
+                    else:
+                        st.error("Invalid Login ID or Password. Please try again.")
+
+        with tab_forgot:
+            st.caption("Enter your Login ID to receive a 6-digit password reset code on your registered email.")
+            with st.form("otp_send_form"):
+                fp_id = st.text_input("Your Login ID", placeholder="e.g., priya.k")
+                if st.form_submit_button("Send Reset OTP", use_container_width=True):
+                    sb = get_supabase()
+                    res = sb.table("ll_users").select("*").eq("login_id", fp_id.strip().lower()).execute().data
+                    if res and res[0].get("email"):
+                        otp = f"{random.randint(100000, 999999)}"
+                        save_reset_otp(fp_id, otp)
+                        ok, msg = send_password_reset_otp(res[0]["email"], res[0]["full_name"], otp)
+                        if ok:
+                            st.success(f"OTP sent to {res[0]['email']}!")
+                        else:
+                            st.error(f"Could not send email: {msg}")
+                    else:
+                        st.error("Login ID not found or no email registered. Contact your Admin.")
+
+            with st.form("otp_verify_form"):
+                v_id = st.text_input("Confirm Login ID")
+                v_otp = st.text_input("6-Digit OTP from Email")
+                v_new = st.text_input("New Password", type="password")
+                v_conf = st.text_input("Confirm New Password", type="password")
+                if st.form_submit_button("Reset Password Now", type="primary", use_container_width=True):
+                    if len(v_new) < 6 or v_new != v_conf:
+                        st.error("Passwords must match and be at least 6 characters.")
+                    else:
+                        sb = get_supabase()
+                        res = sb.table("ll_users").select("reset_otp").eq("login_id", v_id.strip().lower()).execute().data
+                        if res and res[0].get("reset_otp") == v_otp.strip():
+                            update_user_password(v_id, v_new)
+                            st.success("Password updated! Switch to the Sign In tab to log in.")
+                        else:
+                            st.error("Invalid OTP or Login ID.")
 
     st.stop()
+
+# FORCED FIRST-LOGIN PASSWORD RESET SCREEN
+if st.session_state.auth_user.get("must_reset"):
+    _, reset_col, _ = st.columns([1.1, 1.5, 1.1])
+    with reset_col:
+        st.warning("🔒 **Security Requirement:** Please set a new personal password before accessing your workspace.")
+        with st.form("force_reset_form"):
+            new_p1 = st.text_input("New Password (min 6 characters)", type="password")
+            new_p2 = st.text_input("Confirm New Password", type="password")
+            if st.form_submit_button("Save New Password & Continue", type="primary", use_container_width=True):
+                if len(new_p1) < 6 or new_p1 != new_p2:
+                    st.error("Passwords must match and be at least 6 characters long.")
+                else:
+                    update_user_password(st.session_state.auth_user["login_id"], new_p1)
+                    st.session_state.auth_user["must_reset"] = False
+                    st.success("Password updated! Entering workspace...")
+                    time.sleep(0.4)
+                    st.rerun()
+    st.stop()
+
 
 user = st.session_state.auth_user
 role_label = user["role"].upper()
@@ -241,6 +301,19 @@ with prof_col:
                 st.rerun()
 
         st.divider()
+                with st.expander("🔑 Change Password"):
+            new_pwd_a = st.text_input("New Password", type="password", key="prof_np1")
+            new_pwd_b = st.text_input("Confirm Password", type="password", key="prof_np2")
+            if st.button("Update Password", use_container_width=True, key="prof_pwd_btn"):
+                if len(new_pwd_a) < 6 or new_pwd_a != new_pwd_b:
+                    st.error("Must match & be 6+ chars.")
+                else:
+                    update_user_password(user["login_id"], new_pwd_a)
+                    st.success("Password changed!")
+
+        st.caption("Need help? Email: ravi@logicledgersystems.com")
+
+        
         if st.button("🚪 Logout", type="secondary", use_container_width=True, key="nav_logout_btn"):
             st.session_state.logged_out = True
             st.session_state.auth_user = None
