@@ -245,6 +245,61 @@ def render_admin_project_approvals(admin_login_id: str):
 
     st.markdown("---")
     st.markdown("### Active & All Projects Master Ledger")
+        st.markdown("---")
+    st.markdown("### Active & All Projects Master Ledger *(Click any row to edit)*")
     if not df_all.empty:
-        cols = [c for c in ["project_code", "client_name", "project_name", "billing_model", "contract_value", "cap_hours", "overage_rate", "tax_type", "status"] if c in df_all.columns]
-        st.dataframe(df_all[cols], use_container_width=True, hide_index=True)
+        p_cols = [c for c in ["project_id", "project_code", "client_name", "project_name", "billing_model", "contract_value", "cap_hours", "overage_rate", "tax_type", "status"] if c in df_all.columns]
+        event_p = st.dataframe(
+            df_all[p_cols].drop(columns=["project_id"]),
+            use_container_width=True,
+            hide_index=True,
+            on_select="rerun",
+            selection_mode="single-row",
+            key="ro_projects_table"
+        )
+        sel_rows_p = event_p.selection.rows if event_p and event_p.selection else []
+        if sel_rows_p:
+            p_rec = df_all.iloc[sel_rows_p[0]]
+            with st.container(border=True):
+                st.markdown(f"#### ✏️ Edit Project: `{p_rec['project_code']}` — {p_rec['project_name']}")
+                with st.form(f"edit_proj_form_{p_rec['project_id']}"):
+                    pc1, pc2, pc3, pc4 = st.columns(4)
+                    with pc1:
+                        ep_client = st.text_input("Client Name", value=str(p_rec.get("client_name") or ""))
+                    with pc2:
+                        ep_name = st.text_input("Project Name", value=str(p_rec.get("project_name") or ""))
+                    with pc3:
+                        models = ["T&M", "Monthly Retainer", "Fixed Milestone", "Non-Billable"]
+                        cur_m = str(p_rec.get("billing_model", "T&M"))
+                        ep_model = st.selectbox("Billing Model", models, index=models.index(cur_m) if cur_m in models else 0)
+                    with pc4:
+                        statuses = ["Pending Approval", "Active", "Rejected", "Closed"]
+                        cur_s = str(p_rec.get("status", "Active"))
+                        ep_status = st.selectbox("Status", statuses, index=statuses.index(cur_s) if cur_s in statuses else 1)
+
+                    pc5, pc6, pc7, pc8 = st.columns(4)
+                    with pc5:
+                        ep_val = st.number_input("Contract Value", value=float(p_rec.get("contract_value") or 0), step=1000.0)
+                    with pc6:
+                        ep_cap = st.number_input("Cap Hours", value=float(p_rec.get("cap_hours") or 0), step=10.0)
+                    with pc7:
+                        ep_ovg = st.number_input("Overage Rate/Hr", value=float(p_rec.get("overage_rate") or 0), step=100.0)
+                    with pc8:
+                        taxes = ["18% GST", "0% Export (LUT)", "0% SEZ", "Exempt"]
+                        cur_t = str(p_rec.get("tax_type", "18% GST"))
+                        ep_tax = st.selectbox("Tax Rule", taxes, index=taxes.index(cur_t) if cur_t in taxes else 0)
+
+                    if st.form_submit_button("💾 Save Project Update", type="primary"):
+                        sb.table("ll_projects").update({
+                            "client_name": ep_client.strip(),
+                            "project_name": ep_name.strip(),
+                            "billing_model": ep_model,
+                            "status": ep_status,
+                            "contract_value": ep_val,
+                            "cap_hours": ep_cap,
+                            "overage_rate": ep_ovg,
+                            "tax_type": ep_tax
+                        }).eq("project_id", int(p_rec["project_id"])).execute()
+                        st.success(f"Updated project '{p_rec['project_code']}'!")
+                        st.rerun()
+
