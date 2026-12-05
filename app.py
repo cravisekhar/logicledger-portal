@@ -246,7 +246,7 @@ with prof_col:
 
 
 if user["role"] == "admin":
-    t_approvals, t_alloc, t_ts_app, t_reports, t_team, t_billing_bi = st.tabs([
+    t_dash, t_approvals, t_alloc, t_ts_app, t_reports, t_team, t_billing_bi = st.tabs([
         "🏠 Executive Dashboard",
         "✅ Project Approvals",
         "🧑‍💻 Tasks & Allocations",
@@ -256,8 +256,11 @@ if user["role"] == "admin":
         "💰 Client BI & Billing"
     ])
 
+    with t_dash:
+        render_admin_dashboard()
     with t_approvals:
         render_admin_project_approvals(user["login_id"])
+
     with t_alloc:
         render_tasks_and_allocations("admin", user["login_id"])
     with t_ts_app:
