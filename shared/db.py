@@ -33,22 +33,42 @@ def create_user(
     role: str,
     client_name: str = None,
     looker_url: str = None,
-    timesheet_enabled: bool = True
+    timesheet_enabled: bool = True,
+    email: str = None,
+    must_reset: bool = True
 ):
     sb = get_supabase()
     clean_id = login_id.strip().lower()
+    clean_email = email.strip().lower() if email and "@" in email else (clean_id if "@" in clean_id else None)
     sb.table("ll_users").upsert({
         "login_id": clean_id,
+        "email": clean_email,
         "password": password.strip(),
         "full_name": full_name.strip(),
         "role": role.lower(),
         "client_name": client_name.strip() if client_name else None,
         "looker_embed_url": looker_url.strip() if looker_url else None,
         "timesheet_enabled": timesheet_enabled,
+        "must_reset_password": must_reset,
         "is_active": True
     }).execute()
     if timesheet_enabled and role.lower() != "client":
         ensure_global_allocation(clean_id)
+
+
+def update_user_password(login_id: str, new_password: str):
+    sb = get_supabase()
+    sb.table("ll_users").update({
+        "password": new_password.strip(),
+        "must_reset_password": False,
+        "reset_otp": None
+    }).eq("login_id", login_id.strip().lower()).execute()
+
+
+def save_reset_otp(login_id: str, otp_code: str):
+    sb = get_supabase()
+    sb.table("ll_users").update({"reset_otp": otp_code}).eq("login_id", login_id.strip().lower()).execute()
+
 
 
 
