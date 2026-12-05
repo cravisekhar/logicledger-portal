@@ -2,13 +2,60 @@ import streamlit as st
 import pandas as pd
 from datetime import datetime, timezone, date
 from shared.db import get_supabase, upload_contract_pdf, get_contract_download_url
+from shared.excel_io import render_excel_io_bar
 
 
 def render_pm_project_request(pm_login_id: str):
-    """Maker Screen: PM raises a new Project Request with Contract Attachment."""
     sb = get_supabase()
-    st.subheader("📋 Raise New Project Request (Maker)")
-    st.caption("Submit project details and attach the signed SOW. Admin/Finance will verify numbers before activating.")
+    st.subheader("Raise New Project Request (Maker)")
+    st.caption("Submit project details individually or bulk-import via Excel template.")
+
+    my_projs = sb.table("ll_projects").select("*").eq("pm_login_id", pm_login_id).order("created_at", desc=True).execute().data or []
+    df_my = pd.DataFrame(my_projs) if my_projs else pd.DataFrame()
+
+    def import_pm_projects(df_in: pd.DataFrame) -> int:
+        count = 0
+        for _, r in df_in.iterrows():
+            code = str(r["project_code"]).strip().upper()
+            if not code or code == "NAN":
+                continue
+            sb.table("ll_projects").upsert({
+                "project_code": code,
+                "client_name": str(r["client_name"]).strip(),
+                "project_name": str(r["project_name"]).strip(),
+                "is_global": False,
+                "pm_login_id": pm_login_id,
+                "billing_model": str(r.get("billing_model", "T&M")).strip(),
+                "start_date": str(r["start_date"])[:10],
+                "end_date": str(r["end_date"])[:10],
+                "contract_value": float(r.get("contract_value", 0)),
+                "currency": str(r.get("currency", "INR")).strip(),
+                "cap_hours": float(r.get("cap_hours", 0)),
+                "pm_notes": str(r.get("pm_notes", "")),
+                "status": "Pending Approval"
+            }, on_conflict="project_code").execute()
+            count += 1
+        return count
+
+    render_excel_io_bar(
+        tab_key="pm_projects",
+        template_columns=["project_code", "client_name", "project_name", "billing_model", "currency", "contract_value", "cap_hours", "start_date", "end_date", "pm_notes"],
+        sample_row={
+            "project_code": "SOW-2026-01",
+            "client_name": "Apex Digital",
+            "project_name": "Cloud ERP Migration",
+            "billing_model": "T&M",
+            "currency": "INR",
+            "contract_value": 500000,
+            "cap_hours": 200,
+            "start_date": "2026-04-01",
+            "end_date": "2026-06-30",
+            "pm_notes": "Phase 1 delivery"
+        },
+        export_df=df_my,
+        file_prefix="PM_Projects",
+        on_import_callback=import_pm_projects
+    )
 
     with st.form("pm_project_request_form", clear_on_submit=True):
         c1, c2, c3 = st.columns(3)
@@ -60,46 +107,94 @@ def render_pm_project_request(pm_login_id: str):
                         "status": "Pending Approval"
                     }).execute()
                     st.success(f"Project '{project_name}' ({clean_code}) submitted! Awaiting Admin verification.")
+                    st.rerun()
                 except Exception as e:
                     st.error(f"Could not submit project request: {e}")
 
-    # Show PM's Submitted Projects & Any Admin Remarks
     st.markdown("---")
     st.markdown("### My Submitted Projects Status")
-    my_projs = sb.table("ll_projects").select("*").eq("pm_login_id", pm_login_id).order("created_at", desc=True).execute().data or []
-    if my_projs:
-        df_p = pd.DataFrame(my_projs)[["project_code", "client_name", "project_name", "billing_model", "contract_value", "cap_hours", "status", "admin_remarks"]]
-        st.dataframe(df_p, use_container_width=True, hide_index=True)
+    if not df_my.empty:
+        cols = [c for c in ["project_code", "client_name", "project_name", "billing_model", "contract_value", "cap_hours", "status", "admin_remarks"] if c in df_my.columns]
+        st.dataframe(df_my[cols], use_container_width=True, hide_index=True)
     else:
         st.info("No project requests raised yet.")
-
-
 def render_admin_project_approvals(admin_login_id: str):
-    """Checker Screen: Admin verifies numbers against SOW PDF, sets Tax/Overage rules, and activates."""
     sb = get_supabase()
-    st.subheader("✅ Commercial Verification & Project Approvals (Checker)")
+    st.subheader("Commercial Verification & Project Approvals (Checker)")
 
-    pending = sb.table("ll_projects").select("*").eq("status", "Pending Approval").order("created_at").execute().data or []
+    all_projs = sb.table("ll_projects").select("*").order("created_at", desc=True).execute().data or []
+    df_all = pd.DataFrame(all_projs) if all_projs else pd.DataFrame()
+
+    def import_admin_projects(df_in: pd.DataFrame) -> int:
+        count = 0
+        for _, r in df_in.iterrows():
+            code = str(r["project_code"]).strip().upper()
+            if not code or code == "NAN":
+                continue
+            sb.table("ll_projects").upsert({
+                "project_code": code,
+                "client_name": str(r["client_name"]).strip(),
+                "project_name": str(r["project_name"]).strip(),
+                "is_global": False,
+                "pm_login_id": str(r.get("pm_login_id", admin_login_id)).strip().lower(),
+                "billing_model": str(r.get("billing_model", "T&M")).strip(),
+                "start_date": str(r["start_date"])[:10],
+                "end_date": str(r["end_date"])[:10],
+                "contract_value": float(r.get("contract_value", 0)),
+                "currency": str(r.get("currency", "INR")).strip(),
+                "cap_hours": float(r.get("cap_hours", 0)),
+                "overage_rate": float(r.get("overage_rate", 0)),
+                "tax_type": str(r.get("tax_type", "18% GST")).strip(),
+                "status": str(r.get("status", "Active")).strip(),
+                "approved_by": admin_login_id,
+                "approved_at": datetime.now(timezone.utc).isoformat()
+            }, on_conflict="project_code").execute()
+            count += 1
+        return count
+
+    render_excel_io_bar(
+        tab_key="admin_projects",
+        template_columns=["project_code", "client_name", "project_name", "pm_login_id", "billing_model", "currency", "contract_value", "cap_hours", "overage_rate", "tax_type", "start_date", "end_date", "status"],
+        sample_row={
+            "project_code": "SOW-2026-01",
+            "client_name": "Apex Digital",
+            "project_name": "Cloud ERP Migration",
+            "pm_login_id": "pm1",
+            "billing_model": "T&M",
+            "currency": "INR",
+            "contract_value": 500000,
+            "cap_hours": 200,
+            "overage_rate": 2800,
+            "tax_type": "18% GST",
+            "start_date": "2026-04-01",
+            "end_date": "2026-06-30",
+            "status": "Active"
+        },
+        export_df=df_all,
+        file_prefix="Projects_Master",
+        on_import_callback=import_admin_projects
+    )
+
+    pending = [p for p in all_projs if p.get("status") == "Pending Approval"]
     if not pending:
         st.success("All caught up! No pending project requests waiting for approval.")
     else:
         for proj in pending:
-            with st.expander(f"🔔 {proj['project_code']} — {proj['client_name']} | {proj['project_name']}", expanded=True):
+            with st.expander(f"{proj['project_code']} — {proj['client_name']} | {proj['project_name']}", expanded=True):
                 c1, c2, c3, c4 = st.columns(4)
                 c1.metric("Contract Value", f"{proj['currency']} {proj['contract_value']:,.2f}")
                 c2.metric("Cap Hours", f"{proj['cap_hours']:,.1f} hrs")
                 c3.metric("Billing Model", proj["billing_model"])
-                c4.metric("Timeline", f"{proj['start_date']} → {proj['end_date']}")
+                c4.metric("Timeline", f"{proj['start_date']} to {proj['end_date']}")
 
                 if proj.get("pm_notes"):
-                    st.info(f"**PM Notes:** {proj['pm_notes']}")
+                    st.info(f"PM Notes: {proj['pm_notes']}")
 
                 signed_url = get_contract_download_url(proj.get("contract_file_path", ""))
                 if signed_url:
-                    st.markdown(f"📄 **[Open / Download Attached SOW Contract]({signed_url})** *(Verify numbers against contract before approving)*")
+                    st.markdown(f"[Open / Download Attached SOW Contract]({signed_url})")
 
                 with st.form(f"approve_form_{proj['project_id']}"):
-                    st.markdown("**Admin Commercial Controls (Verify / Adjust Before Locking):**")
                     v1, v2, v3, v4 = st.columns(4)
                     with v1:
                         ver_val = st.number_input("Verified Contract Value", value=float(proj["contract_value"]), step=1000.0)
@@ -114,13 +209,13 @@ def render_admin_project_approvals(admin_login_id: str):
                     with m1:
                         target_margin = st.number_input("Target Margin %", value=35.0, step=1.0)
                     with m2:
-                        admin_remarks = st.text_input("Admin Verification Notes / Rejection Reason", placeholder="e.g., Verified against SOW Page 4. Approved.")
+                        admin_remarks = st.text_input("Admin Verification Notes / Rejection Reason", placeholder="e.g., Verified against SOW Page 4.")
 
-                    b1, b2 = st.columns([1, 1])
+                    b1, b2 = st.columns(2)
                     with b1:
-                        approve_btn = st.form_submit_button("✅ Approve & Activate Project", type="primary", use_container_width=True)
+                        approve_btn = st.form_submit_button("Approve & Activate Project", type="primary", use_container_width=True)
                     with b2:
-                        reject_btn = st.form_submit_button("↩️ Reject / Send Back to PM", use_container_width=True)
+                        reject_btn = st.form_submit_button("Reject / Send Back to PM", use_container_width=True)
 
                     if approve_btn:
                         sb.table("ll_projects").update({
@@ -134,24 +229,22 @@ def render_admin_project_approvals(admin_login_id: str):
                             "approved_by": admin_login_id,
                             "approved_at": datetime.now(timezone.utc).isoformat()
                         }).eq("project_id", proj["project_id"]).execute()
-                        st.success(f"Project {proj['project_code']} is now ACTIVE and unlocked for Resource Allocation!")
+                        st.success(f"Project {proj['project_code']} is now ACTIVE!")
                         st.rerun()
 
                     if reject_btn:
                         if not admin_remarks.strip():
-                            st.error("Please enter a reason in 'Admin Verification Notes' so the PM knows what to fix.")
+                            st.error("Please enter a reason in 'Admin Verification Notes'.")
                         else:
                             sb.table("ll_projects").update({
                                 "admin_remarks": admin_remarks.strip(),
                                 "status": "Rejected"
                             }).eq("project_id", proj["project_id"]).execute()
-                            st.warning(f"Returned {proj['project_code']} to PM with remarks.")
+                            st.warning(f"Returned {proj['project_code']} to PM.")
                             st.rerun()
 
-    # Active Projects Master Table (Includes GLOBAL-INT)
     st.markdown("---")
     st.markdown("### Active & All Projects Master Ledger")
-    all_projs = sb.table("ll_projects").select("*").order("created_at", desc=True).execute().data or []
-    if all_projs:
-        df_all = pd.DataFrame(all_projs)[["project_code", "client_name", "project_name", "billing_model", "contract_value", "cap_hours", "overage_rate", "tax_type", "status"]]
-        st.dataframe(df_all, use_container_width=True, hide_index=True)
+    if not df_all.empty:
+        cols = [c for c in ["project_code", "client_name", "project_name", "billing_model", "contract_value", "cap_hours", "overage_rate", "tax_type", "status"] if c in df_all.columns]
+        st.dataframe(df_all[cols], use_container_width=True, hide_index=True)
