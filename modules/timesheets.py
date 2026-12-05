@@ -86,13 +86,9 @@ def render_employee_timesheet(employee_login_id: str, employee_name: str):
         st.info("No rows added for this week yet. Use 'Add Project / Task Row' above to start logging hours.")
         return
 
-        # Build dynamic date labels for Mon -> Sun
     day_keys = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
     db_day_cols = ["mon_hrs", "tue_hrs", "wed_hrs", "thu_hrs", "fri_hrs", "sat_hrs", "sun_hrs"]
-    day_labels = [
-        f"{day_keys[i]} {(week_start + timedelta(days=i)).strftime('%d %b')}"
-        for i in range(7)
-    ]
+    day_labels = [f"{day_keys[i]} {(week_start + timedelta(days=i)).strftime('%d %b')}" for i in range(7)]
 
     grid_rows = []
     for e in entries:
@@ -137,9 +133,7 @@ def render_employee_timesheet(employee_login_id: str, employee_name: str):
         if save_btn or submit_btn:
             for idx, row in edited_df.iterrows():
                 eid = int(df_grid.loc[idx, "entry_id"])
-                update_payload = {
-                    db_day_cols[i]: float(row[day_labels[i]]) for i in range(7)
-                }
+                update_payload = {db_day_cols[i]: float(row[day_labels[i]]) for i in range(7)}
                 update_payload["work_notes"] = str(row["Notes"])
                 sb.table("ll_timesheet_entries").update(update_payload).eq("entry_id", eid).execute()
 
@@ -157,8 +151,7 @@ def render_employee_timesheet(employee_login_id: str, employee_name: str):
             else:
                 st.success("Draft saved!")
                 st.rerun()
-
-    
+def render_pm_approvals(reviewer_login_id: str, user_role: str):
     sb = get_supabase()
     st.subheader("Weekly Timesheet Approval Queue")
 
@@ -173,19 +166,26 @@ def render_employee_timesheet(employee_login_id: str, employee_name: str):
         emp_name = users_map.get(wk["employee_login_id"], wk["employee_login_id"])
         entries = sb.table("ll_timesheet_entries").select("*, ll_projects(project_code, project_name), ll_tasks(task_name, is_billable)").eq("week_id", wk["week_id"]).execute().data or []
 
+        wk_start = date.fromisoformat(str(wk["week_start_date"])[:10])
+        day_keys = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+        db_day_cols = ["mon_hrs", "tue_hrs", "wed_hrs", "thu_hrs", "fri_hrs", "sat_hrs", "sun_hrs"]
+        day_labels = [f"{day_keys[i]} {(wk_start + timedelta(days=i)).strftime('%d %b')}" for i in range(7)]
+
         rows = []
         for e in entries:
             p = e.get("ll_projects") or {}
             t = e.get("ll_tasks") or {}
-            tot = sum([float(e[d]) for d in ["mon_hrs", "tue_hrs", "wed_hrs", "thu_hrs", "fri_hrs", "sat_hrs", "sun_hrs"]])
-            rows.append({
+            tot = sum([float(e[d]) for d in db_day_cols])
+            r_dict = {
                 "Project": f"{p.get('project_code')} — {p.get('project_name')}",
                 "Task": t.get("task_name"),
                 "Billable": "Yes" if t.get("is_billable") else "No",
-                "Mon": e["mon_hrs"], "Tue": e["tue_hrs"], "Wed": e["wed_hrs"],
-                "Thu": e["thu_hrs"], "Fri": e["fri_hrs"], "Sat": e["sat_hrs"], "Sun": e["sun_hrs"],
-                "Total": tot, "Notes": e.get("work_notes") or ""
-            })
+            }
+            for i in range(7):
+                r_dict[day_labels[i]] = float(e[db_day_cols[i]])
+            r_dict["Total"] = tot
+            r_dict["Notes"] = e.get("work_notes") or ""
+            rows.append(r_dict)
 
         df_sub = pd.DataFrame(rows)
         tot_hrs = df_sub["Total"].sum() if not df_sub.empty else 0
