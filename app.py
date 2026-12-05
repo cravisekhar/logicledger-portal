@@ -55,6 +55,7 @@ def lookup_user(login_id: str, password: str = None):
             if password is None or password == u["password"]:
                 return {
                     "role": u["role"],
+                    "timesheet_enabled": bool(u.get("timesheet_enabled", True)),
                     "login_id": clean_id,
                     "display_name": u["full_name"],
                     "client_name": u.get("client_name") or u["full_name"],
@@ -250,21 +251,34 @@ with prof_col:
 
 
 if user["role"] == "admin":
-    t_dash, t_approvals, t_alloc, t_ts_app, t_reports, t_team, t_billing_bi = st.tabs([
-        "🏠 Executive Dashboard",
-        "✅ Project Approvals",
-        "🧑‍💻 Tasks & Allocations",
-        "🕒 Timesheet Approvals",
-        "📊 Timesheet Reports",
-        "👥 Team & Logins",
-        "💰 Client BI & Billing"
-    ])
+    if user.get("timesheet_enabled", True):
+        t_dash, t_my_ts, t_approvals, t_alloc, t_ts_app, t_reports, t_team, t_billing_bi = st.tabs([
+            "🏠 Executive Dashboard",
+            "🗓️ My Weekly Timesheet",
+            "✅ Project Approvals",
+            "🧑‍💻 Tasks & Allocations",
+            "🕒 Timesheet Approvals",
+            "📊 Timesheet Reports",
+            "👥 Team & Logins",
+            "💰 Client BI & Billing"
+        ])
+        with t_my_ts:
+            render_employee_timesheet(user["login_id"], user["display_name"])
+    else:
+        t_dash, t_approvals, t_alloc, t_ts_app, t_reports, t_team, t_billing_bi = st.tabs([
+            "🏠 Executive Dashboard",
+            "✅ Project Approvals",
+            "🧑‍💻 Tasks & Allocations",
+            "🕒 Timesheet Approvals",
+            "📊 Timesheet Reports",
+            "👥 Team & Logins",
+            "💰 Client BI & Billing"
+        ])
 
     with t_dash:
         render_admin_dashboard()
     with t_approvals:
         render_admin_project_approvals(user["login_id"])
-
     with t_alloc:
         render_tasks_and_allocations("admin", user["login_id"])
     with t_ts_app:
@@ -283,28 +297,43 @@ if user["role"] == "admin":
             st.info("Configure client Looker URLs in Secrets or Team Directory.")
 
 elif user["role"] == "pm":
-    t_req, t_alloc, t_app, t_my_ts, t_rep = st.tabs([
-        "🏠 PM Dashboard",
-        "📋 Raise Project Request",
-        "🧑‍💻 Tasks & Allocations",
-        "✅ Approve Timesheets",
-        "🗓️ My Weekly Timesheet",
-        "📊 Utilization Reports"
-    ])
+    if user.get("timesheet_enabled", True):
+        t_dash, t_my_ts, t_req, t_alloc, t_app, t_rep = st.tabs([
+            "🏠 PM Dashboard",
+            "🗓️ My Weekly Timesheet",
+            "📋 Raise Project Request",
+            "🧑‍💻 Tasks & Allocations",
+            "✅ Approve Timesheets",
+            "📊 Utilization Reports"
+        ])
+        with t_my_ts:
+            render_employee_timesheet(user["login_id"], user["display_name"])
+    else:
+        t_dash, t_req, t_alloc, t_app, t_rep = st.tabs([
+            "🏠 PM Dashboard",
+            "📋 Raise Project Request",
+            "🧑‍💻 Tasks & Allocations",
+            "✅ Approve Timesheets",
+            "📊 Utilization Reports"
+        ])
 
+    with t_dash:
+        render_pm_dashboard(user["login_id"])
     with t_req:
         render_pm_project_request(user["login_id"])
     with t_alloc:
         render_tasks_and_allocations("pm", user["login_id"])
     with t_app:
         render_pm_approvals(user["login_id"], "pm")
-    with t_my_ts:
-        render_employee_timesheet(user["login_id"], user["display_name"])
     with t_rep:
         render_timesheet_reports()
 
 elif user["role"] == "employee":
-    render_employee_timesheet(user["login_id"], user["display_name"])
+    if user.get("timesheet_enabled", True):
+        render_employee_timesheet(user["login_id"], user["display_name"])
+    else:
+        st.info("Timesheet entry is not enabled for your profile. Please contact your Admin if you need timesheet access.")
+
 
 else:
     client_name = user["client_name"]
