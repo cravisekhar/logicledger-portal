@@ -94,20 +94,22 @@ st.markdown("""
 
     /* Full-bleed edge-to-edge layout with zero top whitespace */
     .block-container {
-        padding-top: 0rem !important;
-        padding-left: 0rem !important;
-        padding-right: 0rem !important;
+        padding-top: 14px !important;
+        padding-left: 24px !important;
+        padding-right: 24px !important;
+        padding-bottom: 24px !important;
         max-width: 100% !important;
     }
     .full-banner {
         width: 100%;
         background: linear-gradient(135deg, #090D16 0%, #111827 65%, #064E3B 100%);
-        padding: 16px 32px;
-        border-bottom: 3px solid #10B981;
+        padding: 16px 26px;
+        border-radius: 12px;
+        border-left: 5px solid #10B981;
         display: flex;
         align-items: center;
         justify-content: space-between;
-        box-shadow: 0 4px 14px rgba(0, 0, 0, 0.14);
+        box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12);
     }
     .banner-left { display: flex; align-items: center; gap: 16px; }
     .client-logo-img {
