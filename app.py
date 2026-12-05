@@ -57,6 +57,7 @@ def lookup_user(login_id: str, password: str = None):
                     "display_name": u["full_name"],
                     "client_name": u.get("client_name") or u["full_name"],
                     "looker_url": u.get("looker_embed_url") or ""
+                    "logo_url": u.get("logo_url") or ""
                 }
     except Exception:
         pass
