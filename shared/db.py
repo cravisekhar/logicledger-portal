@@ -66,3 +66,20 @@ def get_contract_download_url(file_path: str) -> str:
     sb = get_supabase()
     res = sb.storage.from_("contracts").create_signed_url(file_path, 3600)
     return res.get("signedURL", "") if isinstance(res, dict) else ""
+
+
+def upload_company_logo(file_bytes: bytes, filename: str, login_id: str) -> str:
+    """Uploads client/company logo to Supabase public 'logos' bucket and saves URL on user profile."""
+    sb = get_supabase()
+    ext = filename.split(".")[-1].lower() if "." in filename else "png"
+    safe_name = f"logo_{login_id}_{int(datetime.now().timestamp())}.{ext}"
+    content_type = "image/png" if ext == "png" else "image/jpeg"
+
+    sb.storage.from_("logos").upload(
+        path=safe_name,
+        file=file_bytes,
+        file_options={"content-type": content_type, "upsert": "true"}
+    )
+    public_url = sb.storage.from_("logos").get_public_url(safe_name)
+    sb.table("ll_users").update({"logo_url": public_url}).eq("login_id", login_id).execute()
+    return public_url
