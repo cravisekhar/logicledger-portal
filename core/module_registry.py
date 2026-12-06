@@ -1,0 +1,64 @@
+# core/module_registry.py
+
+MODULE_REGISTRY = {
+    "home": {
+        "label": "🏠 Executive Home",
+        "description": "Role-based KPI dashboards and Looker Studio BI embeds",
+    },
+    "projects": {
+        "label": "📁 Projects & SOWs",
+        "description": "Project intake, Maker-Checker approvals, and Master SOW Ledger",
+    },
+    "resources": {
+        "label": "👥 Resources & Tasks",
+        "description": "Team directory, Billable/Non-Billable tasks, and rate allocations",
+    },
+    "timesheets": {
+        "label": "🕒 Timesheets",
+        "description": "Weekly timesheet entry, PM approval queue, and utilization logs",
+    },
+    "billing": {
+        "label": "💰 Billing & RevRec",
+        "description": "Unbilled WIP, GST/Export invoicing, and AR collections (Upcoming)",
+    },
+    "hr": {
+        "label": "🧑‍💼 HR & Leave",
+        "description": "Leave management, holiday calendar, and onboarding (Upcoming)",
+    },
+    "reports": {
+        "label": "📊 Reports & BI",
+        "description": "Margin, burn-rate, and compliance exports",
+    },
+    "admin": {
+        "label": "⚙️ Admin & Roles",
+        "description": "Tenant management, custom role builder, and security settings",
+    },
+}
+
+PERMISSION_REGISTRY = {
+    "can_approve_projects": "Approve/Reject Project Intakes (Maker-Checker)",
+    "can_edit_locked_project_fields": "Edit Locked Project Dates, Caps & Contract Values",
+    "can_approve_timesheets": "Approve/Reject Team Timesheet Rows",
+    "can_manage_users_roles": "Create/Edit Users & Custom Roles",
+    "view_financial_rates": "View Bill Rates, Cost Rates & Project Margins",
+}
+
+
+def get_effective_access(user: dict, tenant: dict | None, role_record: dict | None) -> tuple[list[str], dict]:
+    """Returns (allowed_module_keys, permissions_dict) for the logged-in user."""
+    if user.get("role") == "super_admin":
+        return list(MODULE_REGISTRY.keys()), {k: True for k in PERMISSION_REGISTRY}
+
+    subscribed = set((tenant or {}).get("subscribed_modules") or ["home", "timesheets"])
+    role_modules = (role_record or {}).get("allowed_modules") or ["home", "timesheets"]
+    perms = dict((role_record or {}).get("permissions") or {})
+
+    # Enforce Super Admin toggle on whether Tenant Admin can access Role Builder
+    if user.get("role") == "admin" and not (tenant or {}).get("allow_admin_role_builder", False):
+        perms["can_manage_users_roles"] = False
+
+    # Preserve registry order while intersecting tenant subscription & role access
+    allowed = [m for m in MODULE_REGISTRY if m in subscribed and m in role_modules]
+    if "home" not in allowed:
+        allowed.insert(0, "home")
+    return allowed, perms
