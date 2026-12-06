@@ -17,6 +17,7 @@ from modules.timesheets import render_employee_timesheet, render_pm_approvals, r
 from modules.dashboards import render_admin_dashboard, render_pm_dashboard, render_client_overview
 from modules.billing_revrec import render_billing_revrec
 from modules.billing_revrec import render_billing_revrec, render_client_portal_reports
+from modules.sow_governance import render_sow_governance
 
 
 
@@ -412,14 +413,26 @@ if selected_module == "home":
         st.info(f"Welcome back, **{user['display_name']}**! Select **🕒 Timesheets** above to log your weekly hours.")
 
 elif selected_module == "projects":
-    if perms.get("can_approve_projects"):
-        t_intake, t_ledger = st.tabs(["📋 Raise / Resubmit Project Request", "✅ Approvals & Master SOW Ledger"])
+    can_app_proj = bool(perms.get("can_approve_projects")) or user["role"] in ("super_admin", "admin")
+    if can_app_proj:
+        t_intake, t_ledger, t_gov = st.tabs([
+            "📋 Raise / Resubmit Project Request",
+            "✅ Approvals & Master SOW Ledger",
+            "🛡️ Change Requests, POs & Rate History"
+        ])
         with t_intake:
             render_pm_project_request(user["login_id"])
         with t_ledger:
             render_admin_project_approvals(user["login_id"])
+        with t_gov:
+            render_sow_governance(user["login_id"], True)
     else:
-        render_pm_project_request(user["login_id"])
+        t_intake, t_gov = st.tabs(["📋 Raise / Resubmit Project Request", "🛡️ Change Requests & PO Health"])
+        with t_intake:
+            render_pm_project_request(user["login_id"])
+        with t_gov:
+            render_sow_governance(user["login_id"], False)
+
 
 elif selected_module == "resources":
     actor_role = "admin" if (perms.get("can_approve_projects") or user["role"] in ("super_admin", "admin")) else "pm"
