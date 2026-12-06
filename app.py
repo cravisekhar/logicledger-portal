@@ -431,11 +431,11 @@ else:
     except Exception:
         pass
 
-    tab_bi, tab_billing, tab_timesheets = st.tabs([
+    tab_overview, tab_bi, tab_billing, tab_timesheets = st.tabs([
         "🏠 Account Overview",
         "📊 Executive BI Dashboard",
         "💰 Billing & Scope Summary",
-        "🕒 Verified Timesheet Log"
+        "🕒 Verified Timesheet Log",
     ])
 
     with tab_bi:
