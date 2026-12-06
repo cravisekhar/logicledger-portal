@@ -7,14 +7,14 @@ import hmac
 import extra_streamlit_components as stx
 import random
 
-from shared.db import get_supabase
+from shared.db import get_supabase, update_user_password, save_reset_otp
+from shared.mailer import send_password_reset_otp
+from core.module_registry import MODULE_REGISTRY, get_effective_access
+from modules.admin_rbac import render_admin_rbac
 from modules.project_intake import render_pm_project_request, render_admin_project_approvals
 from modules.resource_tasks import render_team_management, render_tasks_and_allocations
 from modules.timesheets import render_employee_timesheet, render_pm_approvals, render_timesheet_reports
 from modules.dashboards import render_admin_dashboard, render_pm_dashboard, render_client_overview
-from shared.db import get_supabase, update_user_password, save_reset_otp
-from shared.mailer import send_password_reset_otp
-
 
 st.set_page_config(
     page_title="LogicLedger Systems | Enterprise RevOps & PSA Portal",
@@ -48,8 +48,11 @@ def lookup_user(login_id: str, password: str = None):
     clean_id = login_id.strip().lower()
     if clean_id == str(ADMIN_CFG.get("login_id", "")).strip().lower():
         if password is None or password == ADMIN_CFG.get("password"):
-            return {"role": "admin", "login_id": clean_id, "display_name": ADMIN_CFG.get("name", "Admin")}
-
+            return {
+                "role": "super_admin", "login_id": clean_id,
+                "display_name": ADMIN_CFG.get("name", "Super Admin"),
+                "tenant_id": None, "timesheet_enabled": False, "must_reset": False
+            }
     try:
         sb = get_supabase()
         res = sb.table("ll_users").select("*").eq("login_id", clean_id).eq("is_active", True).execute().data
@@ -58,6 +61,8 @@ def lookup_user(login_id: str, password: str = None):
             if password is None or password == u["password"]:
                 return {
                     "role": u["role"],
+                    "role_id": u.get("role_id"),
+                    "tenant_id": u.get("tenant_id") or ("TENANT-DEFAULT" if u["role"] != "super_admin" else None),
                     "login_id": clean_id,
                     "display_name": u["full_name"],
                     "email": u.get("email") or "",
@@ -67,7 +72,6 @@ def lookup_user(login_id: str, password: str = None):
                     "timesheet_enabled": bool(u.get("timesheet_enabled", True)),
                     "must_reset": bool(u.get("must_reset_password", False))
                 }
-
     except Exception:
         pass
 
@@ -75,10 +79,8 @@ def lookup_user(login_id: str, password: str = None):
         if clean_id == str(u_data.get("login_id", "")).strip().lower():
             if password is None or password == u_data.get("password"):
                 return {
-                    "role": "client",
-                    "login_id": clean_id,
-                    "display_name": u_data["client_name"],
-                    "client_name": u_data["client_name"],
+                    "role": "client", "tenant_id": "TENANT-DEFAULT", "login_id": clean_id,
+                    "display_name": u_data["client_name"], "client_name": u_data["client_name"],
                     "looker_url": u_data.get("looker_embed_url", "")
                 }
     return None
@@ -93,6 +95,15 @@ def verify_token(token: str):
     return lookup_user(login_id, password=None)
 
 
+def is_same_as_old_password(login_id: str, new_pwd: str) -> bool:
+    try:
+        sb = get_supabase()
+        res = sb.table("ll_users").select("password").eq("login_id", login_id.strip().lower()).execute().data
+        if res and res[0].get("password") == new_pwd:
+            return True
+    except Exception:
+        pass
+    return False
 st.markdown("""
     <style>
     [data-testid="stToolbar"] { visibility: hidden !important; display: none !important; }
@@ -100,62 +111,34 @@ st.markdown("""
     [data-testid="stDecoration"] { display: none !important; }
     #MainMenu { visibility: hidden !important; }
     footer { visibility: hidden !important; }
-
-    /* Full-bleed edge-to-edge layout with zero top whitespace */
     iframe[title="extra_streamlit_components.CookieManager.cookie_manager"] {
-    opacity: 0 !important;
-    height: 0px !important;
-    width: 0px !important;
-    position: absolute !important;
-    pointer-events: none !important;
-}
-     [data-testid="stMainBlockContainer"],
-     [data-testid="stAppViewBlockContainer"],
-    .block-container {
-        padding-top: 12px !important;
-        padding-left: 24px !important;
-        padding-right: 24px !important;
-        padding-bottom: 24px !important;
-        max-width: 100% !important;
+        opacity: 0 !important; height: 0px !important; width: 0px !important;
+        position: absolute !important; pointer-events: none !important;
+    }
+    [data-testid="stMainBlockContainer"], [data-testid="stAppViewBlockContainer"], .block-container {
+        padding-top: 12px !important; padding-left: 24px !important;
+        padding-right: 24px !important; padding-bottom: 24px !important; max-width: 100% !important;
     }
     .full-banner {
-        width: 100%;
-        background: linear-gradient(135deg, #090D16 0%, #111827 65%, #064E3B 100%);
-        padding: 16px 26px;
-        border-radius: 12px;
-        border-left: 5px solid #10B981;
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12);
+        width: 100%; background: linear-gradient(135deg, #090D16 0%, #111827 65%, #064E3B 100%);
+        padding: 16px 26px; border-radius: 12px; border-left: 5px solid #10B981;
+        display: flex; align-items: center; justify-content: space-between;
+        box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12); margin-bottom: 10px;
     }
     .banner-left { display: flex; align-items: center; gap: 16px; }
     .client-logo-img {
-        height: 44px;
-        max-width: 150px;
-        object-fit: contain;
-        background: #FFFFFF;
-        padding: 4px 8px;
-        border-radius: 8px;
+        height: 44px; max-width: 150px; object-fit: contain;
+        background: #FFFFFF; padding: 4px 8px; border-radius: 8px;
     }
     .banner-title { color: #FFFFFF; margin: 0; font-size: 1.35rem; font-weight: 700; }
     .banner-sub { color: #CBD5E1; margin: 3px 0 0 0; font-size: 0.85rem; }
     .role-pill {
-        display: inline-block;
-        background: rgba(16, 185, 129, 0.18);
-        color: #34D399;
-        border: 1px solid rgba(16, 185, 129, 0.4);
-        padding: 1px 10px;
-        border-radius: 999px;
-        font-size: 0.72rem;
-        font-weight: 600;
-        margin-right: 8px;
+        display: inline-block; background: rgba(16, 185, 129, 0.18); color: #34D399;
+        border: 1px solid rgba(16, 185, 129, 0.4); padding: 1px 10px;
+        border-radius: 999px; font-size: 0.72rem; font-weight: 600; margin-right: 8px;
     }
-    /* Add comfortable side padding back to main content below banner */
-    .main-workspace { padding: 0 28px; }
     </style>
 """, unsafe_allow_html=True)
-
 
 if "auth_user" not in st.session_state:
     st.session_state.auth_user = None
@@ -176,14 +159,13 @@ def render_looker_iframe(embed_url: str):
         st.info("Looker Studio dashboard URL is being configured for this workspace.")
         return
     components.html(
-        f"""
-        <div style="border: 1px solid #E2E8F0; border-radius: 12px; overflow: hidden; box-shadow: 0 4px 12px rgba(0,0,0,0.06);">
+        f"""<div style="border: 1px solid #E2E8F0; border-radius: 12px; overflow: hidden; box-shadow: 0 4px 12px rgba(0,0,0,0.06);">
             <iframe width="100%" height="820" src="{embed_url}" frameborder="0" style="border:0; display:block;" allowfullscreen
             sandbox="allow-storage-access-by-user-activation allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox"></iframe>
-        </div>
-        """,
+        </div>""",
         height=835
     )
+
 
 if st.session_state.auth_user is None:
     st.markdown("""
@@ -196,14 +178,11 @@ if st.session_state.auth_user is None:
     _, center_col, _ = st.columns([1.1, 1.5, 1.1])
     with center_col:
         tab_login, tab_forgot = st.tabs(["🔐 Sign In", "🔑 Forgot Password"])
-
         with tab_login:
             with st.form("login_form", clear_on_submit=False):
                 login_id = st.text_input("Login ID", placeholder="e.g., priya.k or ravi@logicledgersystems.com")
                 password = st.text_input("Password", type="password", placeholder="••••••••")
-                submitted = st.form_submit_button("Sign In to Workspace", type="primary", use_container_width=True)
-
-                if submitted:
+                if st.form_submit_button("Sign In to Workspace", type="primary", use_container_width=True):
                     matched = lookup_user(login_id, password)
                     if matched:
                         st.session_state.logged_out = False
@@ -225,10 +204,7 @@ if st.session_state.auth_user is None:
                         otp = f"{random.randint(100000, 999999)}"
                         save_reset_otp(fp_id, otp)
                         ok, msg = send_password_reset_otp(res[0]["email"], res[0]["full_name"], otp)
-                        if ok:
-                            st.success(f"OTP sent to {res[0]['email']}!")
-                        else:
-                            st.error(f"Could not send email: {msg}")
+                        st.success(f"OTP sent to {res[0]['email']}!") if ok else st.error(f"Could not send email: {msg}")
                     else:
                         st.error("Login ID not found or no email registered. Contact your Admin.")
 
@@ -240,6 +216,8 @@ if st.session_state.auth_user is None:
                 if st.form_submit_button("Reset Password Now", type="primary", use_container_width=True):
                     if len(v_new) < 6 or v_new != v_conf:
                         st.error("Passwords must match and be at least 6 characters.")
+                    elif is_same_as_old_password(v_id, v_new):
+                        st.error("New password cannot be the same as your previous password.")
                     else:
                         sb = get_supabase()
                         res = sb.table("ll_users").select("reset_otp").eq("login_id", v_id.strip().lower()).execute().data
@@ -248,10 +226,8 @@ if st.session_state.auth_user is None:
                             st.success("Password updated! Switch to the Sign In tab to log in.")
                         else:
                             st.error("Invalid OTP or Login ID.")
-
     st.stop()
 
-# FORCED FIRST-LOGIN PASSWORD RESET SCREEN
 if st.session_state.auth_user.get("must_reset"):
     _, reset_col, _ = st.columns([1.1, 1.5, 1.1])
     with reset_col:
@@ -262,6 +238,8 @@ if st.session_state.auth_user.get("must_reset"):
             if st.form_submit_button("Save New Password & Continue", type="primary", use_container_width=True):
                 if len(new_p1) < 6 or new_p1 != new_p2:
                     st.error("Passwords must match and be at least 6 characters long.")
+                elif is_same_as_old_password(st.session_state.auth_user["login_id"], new_p1):
+                    st.error("New password cannot be the same as your temporary/old password.")
                 else:
                     update_user_password(st.session_state.auth_user["login_id"], new_p1)
                     st.session_state.auth_user["must_reset"] = False
@@ -269,10 +247,9 @@ if st.session_state.auth_user.get("must_reset"):
                     time.sleep(0.4)
                     st.rerun()
     st.stop()
-
-
+sb = get_supabase()
 user = st.session_state.auth_user
-role_label = user["role"].upper()
+role_label = user["role"].replace("_", " ").upper()
 logo_html = f'<img src="{user["logo_url"]}" class="client-logo-img" alt="Logo" />' if user.get("logo_url") else ""
 
 st.markdown(
@@ -283,23 +260,44 @@ st.markdown(
     unsafe_allow_html=True
 )
 
-_, prof_col = st.columns([6.5, 1.3])
+effective_tenant_id = user.get("tenant_id")
+tenant_rec, role_rec = None, None
+
+if user["role"] == "super_admin":
+    all_tenants = sb.table("ll_tenants").select("*").order("company_name").execute().data or []
+    nav_left, nav_mid, prof_col = st.columns([4.8, 2.0, 1.2])
+    with nav_mid:
+        if all_tenants:
+            t_map = {t["tenant_id"]: f"🏢 {t['company_name']}" for t in all_tenants}
+            effective_tenant_id = st.selectbox("Active Organization", list(t_map.keys()),
+                                               format_func=lambda k: t_map[k], label_visibility="collapsed")
+            tenant_rec = next((t for t in all_tenants if t["tenant_id"] == effective_tenant_id), None)
+else:
+    nav_left, prof_col = st.columns([6.8, 1.2])
+    if effective_tenant_id:
+        t_rows = sb.table("ll_tenants").select("*").eq("tenant_id", effective_tenant_id).execute().data
+        tenant_rec = t_rows[0] if t_rows else None
+        r_query = sb.table("ll_roles").select("*").eq("tenant_id", effective_tenant_id)
+        r_rows = (r_query.eq("role_id", user["role_id"]).execute().data if user.get("role_id")
+                  else r_query.eq("role_name", user["role"]).execute().data)
+        role_rec = r_rows[0] if r_rows else None
+
+allowed_modules, perms = get_effective_access(user, tenant_rec, role_rec)
+st.session_state["active_tenant_id"] = effective_tenant_id
+st.session_state["active_permissions"] = perms
+
 with prof_col:
     with st.popover(f"👤 {user['display_name'].split()[0]}", use_container_width=True):
         st.markdown(f"**{user['display_name']}**")
         st.caption(f"Role: `{role_label}` | ID: `{user['login_id']}`")
         st.divider()
-
         st.markdown("**🖼️ Company / Client Logo**")
         logo_file = st.file_uploader("Upload Logo (PNG/JPG)", type=["png", "jpg", "jpeg"], label_visibility="collapsed", key="prof_logo_up")
-        if logo_file is not None:
-            if st.button("Save Logo", type="primary", use_container_width=True, key="save_logo_btn"):
-                from shared.db import upload_company_logo
-                new_url = upload_company_logo(logo_file.getvalue(), logo_file.name, user["login_id"])
-                st.session_state.auth_user["logo_url"] = new_url
-                st.success("Logo updated!")
-                st.rerun()
-
+        if logo_file is not None and st.button("Save Logo", type="primary", use_container_width=True, key="save_logo_btn"):
+            from shared.db import upload_company_logo
+            st.session_state.auth_user["logo_url"] = upload_company_logo(logo_file.getvalue(), logo_file.name, user["login_id"])
+            st.success("Logo updated!")
+            st.rerun()
         st.divider()
         with st.expander("🔑 Change Password"):
             new_pwd_a = st.text_input("New Password", type="password", key="prof_np1")
@@ -307,13 +305,12 @@ with prof_col:
             if st.button("Update Password", use_container_width=True, key="prof_pwd_btn"):
                 if len(new_pwd_a) < 6 or new_pwd_a != new_pwd_b:
                     st.error("Must match & be 6+ chars.")
+                elif is_same_as_old_password(user["login_id"], new_pwd_a):
+                    st.error("New password cannot be the same as your current password.")
                 else:
                     update_user_password(user["login_id"], new_pwd_a)
                     st.success("Password changed!")
-
         st.caption("Need help? Email: ravi@logicledgersystems.com")
-
-        
         if st.button("🚪 Logout", type="secondary", use_container_width=True, key="nav_logout_btn"):
             st.session_state.logged_out = True
             st.session_state.auth_user = None
@@ -321,147 +318,128 @@ with prof_col:
             time.sleep(0.35)
             st.rerun()
 
+with nav_left:
+    selected_module = st.radio(
+        "Workspace Module", options=allowed_modules,
+        format_func=lambda k: MODULE_REGISTRY[k]["label"],
+        horizontal=True, label_visibility="collapsed", key="top_module_nav"
+    )
 
-
-if user["role"] == "admin":
-    if user.get("timesheet_enabled", True):
-        t_dash, t_my_ts, t_approvals, t_alloc, t_ts_app, t_reports, t_team, t_billing_bi = st.tabs([
-            "🏠 Executive Dashboard",
-            "🗓️ My Weekly Timesheet",
-            "✅ Project Approvals",
-            "🧑‍💻 Tasks & Allocations",
-            "🕒 Timesheet Approvals",
-            "📊 Timesheet Reports",
-            "👥 Team & Logins",
-            "💰 Client BI & Billing"
-        ])
-        with t_my_ts:
-            render_employee_timesheet(user["login_id"], user["display_name"])
-    else:
-        t_dash, t_approvals, t_alloc, t_ts_app, t_reports, t_team, t_billing_bi = st.tabs([
-            "🏠 Executive Dashboard",
-            "✅ Project Approvals",
-            "🧑‍💻 Tasks & Allocations",
-            "🕒 Timesheet Approvals",
-            "📊 Timesheet Reports",
-            "👥 Team & Logins",
-            "💰 Client BI & Billing"
-        ])
-
-    with t_dash:
+st.divider()
+if selected_module == "home":
+    if user["role"] == "client":
+        t_ov, t_bi = st.tabs(["🏠 Account Overview", "📊 Executive BI Dashboard"])
+        with t_ov:
+            render_client_overview(user["client_name"])
+        with t_bi:
+            render_looker_iframe(user.get("looker_url", ""))
+    elif perms.get("can_approve_projects") or user["role"] in ("super_admin", "admin"):
         render_admin_dashboard()
-    with t_approvals:
-        render_admin_project_approvals(user["login_id"])
-    with t_alloc:
-        render_tasks_and_allocations("admin", user["login_id"])
-    with t_ts_app:
-        render_pm_approvals(user["login_id"], "admin")
-    with t_reports:
-        render_timesheet_reports()
-    with t_team:
-        render_team_management()
-    with t_billing_bi:
-        st.subheader("Client Looker Studio Previewer")
-        client_map = {u["client_name"]: u for _, u in USERS_CFG.items()}
-        if client_map:
-            sel_c = st.selectbox("Select Client Workspace:", list(client_map.keys()))
-            render_looker_iframe(client_map[sel_c].get("looker_embed_url", ""))
-        else:
-            st.info("Configure client Looker URLs in Secrets or Team Directory.")
-
-elif user["role"] == "pm":
-    if user.get("timesheet_enabled", True):
-        t_dash, t_my_ts, t_req, t_alloc, t_app, t_rep = st.tabs([
-            "🏠 PM Dashboard",
-            "🗓️ My Weekly Timesheet",
-            "📋 Raise Project Request",
-            "🧑‍💻 Tasks & Allocations",
-            "✅ Approve Timesheets",
-            "📊 Utilization Reports"
-        ])
-        with t_my_ts:
-            render_employee_timesheet(user["login_id"], user["display_name"])
-    else:
-        t_dash, t_req, t_alloc, t_app, t_rep = st.tabs([
-            "🏠 PM Dashboard",
-            "📋 Raise Project Request",
-            "🧑‍💻 Tasks & Allocations",
-            "✅ Approve Timesheets",
-            "📊 Utilization Reports"
-        ])
-
-    with t_dash:
+    elif perms.get("can_approve_timesheets") or user["role"] == "pm":
         render_pm_dashboard(user["login_id"])
-    with t_req:
-        render_pm_project_request(user["login_id"])
-    with t_alloc:
-        render_tasks_and_allocations("pm", user["login_id"])
-    with t_app:
-        render_pm_approvals(user["login_id"], "pm")
-    with t_rep:
-        render_timesheet_reports()
-
-elif user["role"] == "employee":
-    if user.get("timesheet_enabled", True):
-        render_employee_timesheet(user["login_id"], user["display_name"])
     else:
-        st.info("Timesheet entry is not enabled for your profile. Please contact your Admin if you need timesheet access.")
+        st.info(f"Welcome back, **{user['display_name']}**! Select **🕒 Timesheets** above to log your weekly hours.")
 
+elif selected_module == "projects":
+    if perms.get("can_approve_projects"):
+        t_intake, t_ledger = st.tabs(["📋 Raise / Resubmit Project Request", "✅ Approvals & Master SOW Ledger"])
+        with t_intake:
+            render_pm_project_request(user["login_id"])
+        with t_ledger:
+            render_admin_project_approvals(user["login_id"])
+    else:
+        render_pm_project_request(user["login_id"])
 
-else:
-    client_name = user["client_name"]
-    looker_url = user["looker_url"]
+elif selected_module == "resources":
+    actor_role = "admin" if (perms.get("can_approve_projects") or user["role"] in ("super_admin", "admin")) else "pm"
+    if perms.get("can_manage_users_roles") or user["role"] in ("super_admin", "admin"):
+        t_team, t_tasks = st.tabs(["👥 Team & User Directory", "🧑‍💻 Tasks & Resource Allocations"])
+        with t_team:
+            render_team_management()
+        with t_tasks:
+            render_tasks_and_allocations(actor_role, user["login_id"])
+    else:
+        render_tasks_and_allocations(actor_role, user["login_id"])
 
-    df_b, df_t = pd.DataFrame(), pd.DataFrame()
-    try:
-        all_b = pd.read_csv(bill_url)
-        all_b.columns = [c.strip() for c in all_b.columns]
-        col_b = next((c for c in all_b.columns if c.lower() == "client_name"), None)
-        if col_b:
-            df_b = all_b[all_b[col_b].astype(str).str.strip() == client_name.strip()].copy()
-    except Exception:
-        pass
+elif selected_module == "timesheets":
+    ts_tabs = []
+    if user.get("timesheet_enabled", True):
+        ts_tabs.append("🗓️ My Weekly Timesheet")
+    if perms.get("can_approve_timesheets"):
+        ts_tabs.append("✅ Team Approval Queue")
+    if not ts_tabs:
+        st.info("Timesheet entry is disabled for your user profile.")
+    else:
+        rendered_tabs = st.tabs(ts_tabs)
+        idx = 0
+        if user.get("timesheet_enabled", True):
+            with rendered_tabs[idx]:
+                render_employee_timesheet(user["login_id"], user["display_name"])
+            idx += 1
+        if perms.get("can_approve_timesheets"):
+            with rendered_tabs[idx]:
+                approver_mode = "admin" if (perms.get("can_approve_projects") or user["role"] in ("super_admin", "admin")) else "pm"
+                render_pm_approvals(user["login_id"], approver_mode)
 
-    try:
-        all_t = pd.read_csv(ts_url)
-        all_t.columns = [c.strip() for c in all_t.columns]
-        col_t = next((c for c in all_t.columns if c.lower() == "client_name"), None)
-        if col_t:
-            df_t = all_t[all_t[col_t].astype(str).str.strip() == client_name.strip()].copy()
-    except Exception:
-        pass
+elif selected_module == "reports":
+    if user["role"] == "client":
+        client_name = user["client_name"]
+        df_b, df_t = pd.DataFrame(), pd.DataFrame()
+        try:
+            all_b = pd.read_csv(bill_url)
+            all_b.columns = [c.strip() for c in all_b.columns]
+            col_b = next((c for c in all_b.columns if c.lower() == "client_name"), None)
+            if col_b:
+                df_b = all_b[all_b[col_b].astype(str).str.strip() == client_name.strip()].copy()
+        except Exception:
+            pass
+        try:
+            all_t = pd.read_csv(ts_url)
+            all_t.columns = [c.strip() for c in all_t.columns]
+            col_t = next((c for c in all_t.columns if c.lower() == "client_name"), None)
+            if col_t:
+                df_t = all_t[all_t[col_t].astype(str).str.strip() == client_name.strip()].copy()
+        except Exception:
+            pass
 
-    tab_overview, tab_bi, tab_billing, tab_timesheets = st.tabs([
-        "🏠 Account Overview",
-        "📊 Executive BI Dashboard",
-        "💰 Billing & Scope Summary",
-        "🕒 Verified Timesheet Log",
-    ])
+        t_bill, t_log = st.tabs(["💰 Billing & Scope Summary", "🕒 Verified Timesheet Log"])
+        with t_bill:
+            if df_b.empty:
+                st.info("Your billing summary table is being updated for the current cycle.")
+            else:
+                k1, k2, k3, k4 = st.columns(4)
+                k1.metric("Verified Billable", f"₹{df_b['Subtotal'].sum():,.0f}")
+                k2.metric("Recovered Scope Leakage", f"₹{df_b['Recovered_Leakage'].sum():,.0f}")
+                k3.metric("Total Invoice (Incl. Tax)", f"₹{df_b['Invoice_Total'].sum():,.0f}")
+                k4.metric("Verified Hours", f"{df_b['Logged_Hrs'].sum():,.1f} hrs")
+                drop_cols = [c for c in all_b.columns if c.lower() == "client_name"]
+                st.dataframe(df_b.drop(columns=drop_cols), use_container_width=True, hide_index=True)
+        with t_log:
+            if df_t.empty:
+                st.info("No timesheet entries published yet for this cycle.")
+            else:
+                display_cols = [c for c in ["Date", "Employee", "Project_Name", "Task", "Hours", "Status", "Billable_Amt"] if c in df_t.columns]
+                st.dataframe(df_t[display_cols], use_container_width=True, hide_index=True)
+                st.download_button(
+                    label="⬇ Download Verified Timesheets (.csv)",
+                    data=df_t[display_cols].to_csv(index=False).encode("utf-8"),
+                    file_name=f"{client_name.replace(' ', '_')}_Verified_Timesheets.csv",
+                    mime="text/csv"
+                )
+    else:
+        t_ts_rep, t_client_bi = st.tabs(["📊 Timesheet & Utilization Reports", "📈 Client BI Previewer"])
+        with t_ts_rep:
+            render_timesheet_reports()
+        with t_client_bi:
+            client_map = {u["client_name"]: u for _, u in USERS_CFG.items()}
+            if client_map:
+                sel_c = st.selectbox("Select Client Workspace:", list(client_map.keys()))
+                render_looker_iframe(client_map[sel_c].get("looker_embed_url", ""))
+            else:
+                st.info("Configure client Looker URLs in Secrets or Team Directory.")
 
-    with tab_bi:
-        render_looker_iframe(looker_url)
+elif selected_module == "admin":
+    render_admin_rbac(sb, user, effective_tenant_id, perms)
 
-    with tab_billing:
-        if df_b.empty:
-            st.info("Your billing summary table is being updated for the current cycle.")
-        else:
-            k1, k2, k3, k4 = st.columns(4)
-            k1.metric("Verified Billable", f"₹{df_b['Subtotal'].sum():,.0f}")
-            k2.metric("Recovered Scope Leakage", f"₹{df_b['Recovered_Leakage'].sum():,.0f}")
-            k3.metric("Total Invoice (Incl. Tax)", f"₹{df_b['Invoice_Total'].sum():,.0f}")
-            k4.metric("Verified Hours", f"{df_b['Logged_Hrs'].sum():,.1f} hrs")
-            drop_cols = [c for c in all_b.columns if c.lower() == "client_name"]
-            st.dataframe(df_b.drop(columns=drop_cols), use_container_width=True, hide_index=True)
-
-    with tab_timesheets:
-        if df_t.empty:
-            st.info("No timesheet entries published yet for this cycle.")
-        else:
-            display_cols = [c for c in ["Date", "Employee", "Project_Name", "Task", "Hours", "Status", "Billable_Amt"] if c in df_t.columns]
-            st.dataframe(df_t[display_cols], use_container_width=True, hide_index=True)
-            st.download_button(
-                label="⬇ Download Verified Timesheets (.csv)",
-                data=df_t[display_cols].to_csv(index=False).encode("utf-8"),
-                file_name=f"{client_name.replace(' ', '_')}_Verified_Timesheets.csv",
-                mime="text/csv"
-            )
+elif selected_module in ("billing", "hr"):
+    st.info(f"**{MODULE_REGISTRY[selected_module]['label']}** — {MODULE_REGISTRY[selected_module]['description']}. Ready to plug in once core testing completes!")
