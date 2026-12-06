@@ -15,6 +15,8 @@ from modules.project_intake import render_pm_project_request, render_admin_proje
 from modules.resource_tasks import render_team_management, render_tasks_and_allocations
 from modules.timesheets import render_employee_timesheet, render_pm_approvals, render_timesheet_reports
 from modules.dashboards import render_admin_dashboard, render_pm_dashboard, render_client_overview
+from modules.billing_revrec import render_billing_revrec
+
 
 st.set_page_config(
     page_title="LogicLedger Systems | Enterprise RevOps & PSA Portal",
@@ -508,5 +510,8 @@ elif selected_module == "reports":
 elif selected_module == "admin":
     render_admin_rbac(sb, user, effective_tenant_id, perms)
 
-elif selected_module in ("billing", "hr"):
-    st.info(f"**{MODULE_REGISTRY[selected_module]['label']}** — {MODULE_REGISTRY[selected_module]['description']}. Ready to plug in once core testing completes!")
+elif selected_module == "billing":
+    render_billing_revrec(user["login_id"])
+
+elif selected_module == "hr":
+    st.info(f"**{MODULE_REGISTRY['hr']['label']}** — {MODULE_REGISTRY['hr']['description']}. Coming up next!")
