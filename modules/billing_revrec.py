@@ -1,0 +1,327 @@
+# modules/billing_revrec.py
+import streamlit as st
+import pandas as pd
+from datetime import date, timedelta
+from shared.db import get_supabase
+from shared.invoice_pdf import generate_invoice_pdf_bytes
+
+DB_DAY_COLS = ["mon_hrs", "tue_hrs", "wed_hrs", "thu_hrs", "fri_hrs", "sat_hrs", "sun_hrs"]
+
+
+def _get_seller_profile(sb, tenant_id: str) -> dict:
+    res = sb.table("ll_tenant_billing_profile").select("*").eq("tenant_id", tenant_id).execute().data
+    if res:
+        return res[0]
+    default_prof = {
+        "tenant_id": tenant_id, "legal_name": "LogicLedger Systems",
+        "state_name": "Telangana", "address": "Hyderabad, Telangana, India",
+        "bank_details": "Bank: HDFC Bank | A/C: XXXXXXXX | IFSC: HDFC000XXXX",
+        "invoice_prefix": "INV", "next_invoice_seq": 1001
+    }
+    sb.table("ll_tenant_billing_profile").insert(default_prof).execute()
+    return default_prof
+
+
+def _compute_taxes(taxable_amt: float, tax_rule: str, seller_state: str, client_state: str) -> tuple[float, float, float]:
+    if "18% GST" not in tax_rule:
+        return 0.0, 0.0, 0.0
+    if seller_state.strip().lower() == client_state.strip().lower():
+        half = round(taxable_amt * 0.09, 2)
+        return half, half, 0.0
+    return 0.0, 0.0, round(taxable_amt * 0.18, 2)
+
+
+def _render_run_billing(sb, tenant_id: str, actor_id: str, seller: dict):
+    st.subheader("⚡ Unbilled WIP & Generate Client Invoice")
+    projects = sb.table("ll_projects").select("*").eq("is_global", False).in_("status", ["Active", "Closed"]).execute().data or []
+    projects = [p for p in projects if (p.get("tenant_id") or "TENANT-DEFAULT") == tenant_id]
+
+    if not projects:
+        st.info("No active client projects available for billing.")
+        return
+
+    p_map = {f"{p['project_code']} — {p['client_name']} ({p['project_name']})": p for p in projects}
+    sel_p_label = st.selectbox("Select Engagement / SOW to Bill *", list(p_map.keys()))
+    proj = p_map[sel_p_label]
+    pid = proj["project_id"]
+
+    c1, c2, c3, c4 = st.columns(4)
+    p_start = c1.date_input("Billing Period Start", value=date.today().replace(day=1))
+    p_end = c2.date_input("Billing Period End", value=date.today())
+    client_state = c3.text_input("Client Place of Supply (State)", value=seller.get("state_name", "Telangana"))
+    client_gstin = c4.text_input("Client GSTIN (Optional)", placeholder="e.g., 36AABCU9603R1ZM")
+
+    # Fetch Approved, Unbilled entries for this project
+    raw_entries = sb.table("ll_timesheet_entries").select(
+        "*, ll_timesheets(employee_login_id, week_start_date), ll_tasks(task_name, is_billable)"
+    ).eq("project_id", pid).eq("line_status", "Approved").is_("invoice_id", "null").execute().data or []
+
+    allocs = sb.table("ll_allocations").select("*").eq("project_id", pid).execute().data or []
+    rate_map = {a["employee_login_id"]: float(a.get("bill_rate") or 0) for a in allocs}
+    users_map = {u["login_id"]: u["full_name"] for u in (sb.table("ll_users").select("login_id, full_name").execute().data or [])}
+
+    unbilled_rows, entry_ids_to_lock = [], []
+    for e in raw_entries:
+        t_info = e.get("ll_tasks") or {}
+        if not t_info.get("is_billable"):
+            continue
+        wk = e.get("ll_timesheets") or {}
+        wk_start = date.fromisoformat(str(wk.get("week_start_date", p_start))[:10])
+        if wk_start > p_end or (wk_start + timedelta(days=6)) < p_start:
+            continue
+        hrs = sum(float(e.get(d) or 0.0) for d in DB_DAY_COLS)
+        if hrs <= 0:
+            continue
+        emp_id = wk.get("employee_login_id", "")
+        rate = rate_map.get(emp_id, 0.0)
+        entry_ids_to_lock.append(e["entry_id"])
+        unbilled_rows.append({
+            "Employee": users_map.get(emp_id, emp_id), "Task": t_info.get("task_name"),
+            "Week": str(wk_start), "Hours": hrs, "Rate": rate, "Amount": round(hrs * rate, 2)
+        })
+
+    df_wip = pd.DataFrame(unbilled_rows)
+    total_wip_hrs = float(df_wip["Hours"].sum()) if not df_wip.empty else 0.0
+    total_wip_amt = float(df_wip["Amount"].sum()) if not df_wip.empty else 0.0
+
+    b_model = proj.get("billing_model", "T&M")
+    cap_hrs = float(proj.get("cap_hours") or 0)
+    ovg_rate = float(proj.get("overage_rate") or 0)
+    curr = proj.get("currency", "INR")
+
+    st.markdown(f"**Billing Model:** `{b_model}` | **Cap Hours:** `{cap_hrs:.1f} hrs` | **Overage Rate:** `{curr} {ovg_rate:,.2f}/hr` | **Tax Rule:** `{proj.get('tax_type', '18% GST')}`")
+
+    if not df_wip.empty:
+        st.dataframe(df_wip, use_container_width=True, hide_index=True)
+    else:
+        st.info("No unbilled approved hours in this date window (you can still raise a Retainer or Fixed Milestone invoice below).")
+    with st.form("generate_invoice_form"):
+        fx_rate = 1.0
+        if curr != "INR":
+            fx_rate = st.number_input(f"FX Rate (1 {curr} to INR)", min_value=0.01, value=84.50, step=0.25)
+
+        milestone_amt, milestone_desc = 0.0, ""
+        if b_model in ("Monthly Retainer", "Fixed Milestone"):
+            m1, m2 = st.columns([2, 1])
+            def_fee = float(proj.get("contract_value") or 0) if b_model == "Monthly Retainer" else 0.0
+            milestone_desc = m1.text_input("Fee Line Description", value=f"{b_model} Fee ({p_start.strftime('%b %Y')})")
+            milestone_amt = m2.number_input(f"Base Fee ({curr})", min_value=0.0, value=def_fee, step=1000.0)
+
+        inv_notes = st.text_input("Invoice Notes / Client PO Reference", placeholder="e.g., PO #PO-88412")
+        if st.form_submit_button("🧾 Generate & Issue Tax Invoice", type="primary"):
+            lines_to_save = []
+            subtotal, overage_amt = 0.0, 0.0
+
+            if b_model == "T&M":
+                if df_wip.empty:
+                    st.error("T&M billing requires at least one approved unbilled timesheet row.")
+                    st.stop()
+                for (emp, task, rate), grp in df_wip.groupby(["Employee", "Task", "Rate"]):
+                    h = float(grp["Hours"].sum())
+                    amt = round(h * float(rate), 2)
+                    subtotal += amt
+                    lines_to_save.append({
+                        "description": f"{emp} - {task}", "hsn_sac": "998314",
+                        "quantity_hrs": h, "unit_rate": float(rate), "line_amount": amt, "line_type": "Billable Hours"
+                    })
+            elif b_model == "Monthly Retainer":
+                subtotal = round(milestone_amt, 2)
+                lines_to_save.append({
+                    "description": milestone_desc or "Monthly Retainer Fee", "hsn_sac": "998314",
+                    "quantity_hrs": min(total_wip_hrs, cap_hrs) if cap_hrs > 0 else total_wip_hrs,
+                    "unit_rate": subtotal, "line_amount": subtotal, "line_type": "Retainer Fee"
+                })
+                if cap_hrs > 0 and total_wip_hrs > cap_hrs:
+                    ovg_hrs = round(total_wip_hrs - cap_hrs, 2)
+                    overage_amt = round(ovg_hrs * ovg_rate, 2)
+                    lines_to_save.append({
+                        "description": f"Overage ({ovg_hrs:.1f} hrs above {cap_hrs:.1f} cap)",
+                        "hsn_sac": "998314", "quantity_hrs": ovg_hrs, "unit_rate": ovg_rate,
+                        "line_amount": overage_amt, "line_type": "Overage Hours"
+                    })
+            else:
+                if milestone_amt <= 0:
+                    st.error("Please enter a Milestone Fee Amount greater than 0.")
+                    st.stop()
+                subtotal = round(milestone_amt, 2)
+                lines_to_save.append({
+                    "description": milestone_desc or "Fixed Milestone Deliverable", "hsn_sac": "998314",
+                    "quantity_hrs": total_wip_hrs, "unit_rate": subtotal, "line_amount": subtotal, "line_type": "Milestone"
+                })
+            taxable = round(subtotal + overage_amt, 2)
+            tax_rule = proj.get("tax_type", "18% GST")
+            cgst, sgst, igst = _compute_taxes(taxable, tax_rule, seller.get("state_name", "Telangana"), client_state)
+            grand_total = round(taxable + cgst + sgst + igst, 2)
+            inr_equiv = round(grand_total * fx_rate, 2)
+            seq = int(seller.get("next_invoice_seq") or 1001)
+            inv_num = f"{seller.get('invoice_prefix', 'INV')}-{date.today().year}-{seq}"
+
+            inserted = sb.table("ll_invoices").insert({
+                "tenant_id": tenant_id, "invoice_number": inv_num, "doc_type": "Invoice",
+                "project_id": pid, "client_name": proj["client_name"], "client_gstin": client_gstin.strip(),
+                "client_state": client_state.strip(), "billing_period_start": str(p_start),
+                "billing_period_end": str(p_end), "invoice_date": str(date.today()),
+                "due_date": str(date.today() + timedelta(days=30)), "currency": curr,
+                "fx_rate_to_inr": fx_rate, "subtotal_amount": subtotal, "overage_amount": overage_amt,
+                "tax_rule": tax_rule, "cgst_amount": cgst, "sgst_amount": sgst, "igst_amount": igst,
+                "total_amount": grand_total, "inr_equivalent_total": inr_equiv,
+                "status": "Issued", "notes": inv_notes.strip(), "created_by": actor_id
+            }).execute().data[0]
+
+            new_inv_id = inserted["invoice_id"]
+            for ln in lines_to_save:
+                ln["invoice_id"] = new_inv_id
+                sb.table("ll_invoice_lines").insert(ln).execute()
+            for eid in entry_ids_to_lock:
+                sb.table("ll_timesheet_entries").update({"invoice_id": new_inv_id}).eq("entry_id", eid).execute()
+
+            sb.table("ll_tenant_billing_profile").update({"next_invoice_seq": seq + 1}).eq("tenant_id", tenant_id).execute()
+            st.success(f"Invoice **{inv_num}** generated for **{curr} {grand_total:,.2f}**!")
+            st.rerun()
+
+
+def _render_invoice_ledger(sb, tenant_id: str, actor_id: str, seller: dict):
+    st.subheader("📄 Invoices, PDF Downloads & Credit Notes")
+    invoices = sb.table("ll_invoices").select("*, ll_projects(project_code, project_name, billing_model)").order("created_at", desc=True).execute().data or []
+    invoices = [i for i in invoices if (i.get("tenant_id") or "TENANT-DEFAULT") == tenant_id]
+    if not invoices:
+        st.info("No invoices generated yet.")
+        return
+
+    df_inv = pd.DataFrame([{
+        "Doc #": i["invoice_number"], "Type": i["doc_type"], "Client": i["client_name"],
+        "Project": (i.get("ll_projects") or {}).get("project_code", ""),
+        "Date": str(i["invoice_date"])[:10], "Currency": i["currency"],
+        "Total": float(i["total_amount"]), "Paid": float(i["amount_paid"]), "Status": i["status"]
+    } for i in invoices])
+    st.dataframe(df_inv, use_container_width=True, hide_index=True)
+
+    sel_num = st.selectbox("Select Document for PDF, Payment or Credit Note", [i["invoice_number"] for i in invoices])
+    cur_inv = next(i for i in invoices if i["invoice_number"] == sel_num)
+    inv_lines = sb.table("ll_invoice_lines").select("*").eq("invoice_id", cur_inv["invoice_id"]).execute().data or []
+
+    col_pdf, col_pay, col_cn = st.columns([1.2, 1.4, 1.4])
+    with col_pdf:
+        pdf_bytes = generate_invoice_pdf_bytes(cur_inv, inv_lines, seller, cur_inv.get("ll_projects") or {})
+        st.download_button(f"⬇️ Download {cur_inv['invoice_number']}.pdf", data=pdf_bytes,
+                           file_name=f"{cur_inv['invoice_number']}.pdf", mime="application/pdf", type="primary", use_container_width=True)
+    with col_pay:
+        if cur_inv["doc_type"] == "Invoice" and cur_inv["status"] not in ("Paid", "Cancelled"):
+            with st.expander("💰 Record Payment Received"):
+                bal = max(0.0, float(cur_inv["total_amount"]) - float(cur_inv["amount_paid"]))
+                pay_amt = st.number_input("Amount Received", min_value=0.0, max_value=bal, value=bal, key=f"pay_{cur_inv['invoice_id']}")
+                if st.button("Post Payment", key=f"btn_pay_{cur_inv['invoice_id']}"):
+                    new_paid = round(float(cur_inv["amount_paid"]) + pay_amt, 2)
+                    new_st = "Paid" if new_paid >= float(cur_inv["total_amount"]) else "Partially Paid"
+                    sb.table("ll_invoices").update({"amount_paid": new_paid, "status": new_st}).eq("invoice_id", cur_inv["invoice_id"]).execute()
+                    st.success(f"Payment posted! Status: {new_st}")
+                    st.rerun()
+
+    with col_cn:
+        if cur_inv["doc_type"] == "Invoice" and cur_inv["status"] != "Cancelled":
+            with st.expander("↩️ Issue Credit Note"):
+                cn_amt = st.number_input("Credit Taxable Amount", min_value=0.0, max_value=float(cur_inv["subtotal_amount"]), step=500.0, key=f"cn_{cur_inv['invoice_id']}")
+                cn_reason = st.text_input("Reason *", key=f"cnr_{cur_inv['invoice_id']}")
+                if st.button("Issue Credit Note", key=f"btn_cn_{cur_inv['invoice_id']}") and cn_amt > 0 and cn_reason.strip():
+                    cgst, sgst, igst = _compute_taxes(cn_amt, cur_inv["tax_rule"], seller.get("state_name", "Telangana"), cur_inv.get("client_state", "Telangana"))
+                    cn_tot = round(cn_amt + cgst + sgst + igst, 2)
+                    cn_num = f"CN-{cur_inv['invoice_number']}"
+                    cn_rec = sb.table("ll_invoices").insert({
+                        "tenant_id": tenant_id, "invoice_number": cn_num, "doc_type": "Credit Note",
+                        "ref_invoice_number": cur_inv["invoice_number"], "project_id": cur_inv["project_id"],
+                        "client_name": cur_inv["client_name"], "client_gstin": cur_inv.get("client_gstin", ""),
+                        "client_state": cur_inv.get("client_state", "Telangana"),
+                        "billing_period_start": cur_inv["billing_period_start"], "billing_period_end": cur_inv["billing_period_end"],
+                        "currency": cur_inv["currency"], "fx_rate_to_inr": cur_inv["fx_rate_to_inr"],
+                        "subtotal_amount": cn_amt, "tax_rule": cur_inv["tax_rule"],
+                        "cgst_amount": cgst, "sgst_amount": sgst, "igst_amount": igst,
+                        "total_amount": cn_tot, "inr_equivalent_total": round(cn_tot * float(cur_inv["fx_rate_to_inr"]), 2),
+                        "status": "Issued", "notes": cn_reason.strip(), "created_by": actor_id
+                    }).execute().data[0]
+                    sb.table("ll_invoice_lines").insert({
+                        "invoice_id": cn_rec["invoice_id"], "description": f"Credit Adjustment: {cn_reason.strip()}",
+                        "quantity_hrs": 0, "unit_rate": cn_amt, "line_amount": cn_amt, "line_type": "Adjustment"
+                    }).execute()
+                    st.success(f"Credit Note {cn_num} issued!")
+                    st.rerun()
+def _render_revrec_ledger(sb, tenant_id: str):
+    st.subheader("📊 Earned vs. Billed — Unbilled WIP & Deferred Revenue")
+    projects = [p for p in (sb.table("ll_projects").select("*").eq("is_global", False).execute().data or [])
+                if (p.get("tenant_id") or "TENANT-DEFAULT") == tenant_id]
+    entries = sb.table("ll_timesheet_entries").select("*, ll_timesheets(employee_login_id), ll_tasks(is_billable)").eq("line_status", "Approved").execute().data or []
+    allocs = sb.table("ll_allocations").select("*").execute().data or []
+    invoices = sb.table("ll_invoices").select("*").neq("status", "Cancelled").execute().data or []
+
+    rate_map = {(a["project_id"], a["employee_login_id"]): float(a.get("bill_rate") or 0) for a in allocs}
+    rows = []
+    for p in projects:
+        pid = p["project_id"]
+        earned = sum(
+            sum(float(e.get(d) or 0.0) for d in DB_DAY_COLS) * rate_map.get((pid, (e.get("ll_timesheets") or {}).get("employee_login_id", "")), 0.0)
+            for e in entries if e["project_id"] == pid and (e.get("ll_tasks") or {}).get("is_billable")
+        )
+        billed = sum(
+            (float(i["subtotal_amount"]) + float(i["overage_amount"])) * (-1 if i["doc_type"] == "Credit Note" else 1)
+            for i in invoices if i["project_id"] == pid
+        )
+        rows.append({
+            "Project": f"{p['project_code']} — {p['project_name']}", "Client": p["client_name"],
+            "Model": p["billing_model"], "Currency": p["currency"],
+            "Contract Value": float(p.get("contract_value") or 0),
+            "Earned Revenue": round(earned, 2), "Net Billed": round(billed, 2),
+            "Unbilled WIP (Asset)": max(0.0, round(earned - billed, 2)),
+            "Deferred Rev (Liability)": max(0.0, round(billed - earned, 2))
+        })
+
+    if not rows:
+        st.info("No engagement data available yet.")
+        return
+
+    df_rr = pd.DataFrame(rows)
+    k1, k2, k3, k4 = st.columns(4)
+    k1.metric("Total Earned Revenue", f"{df_rr['Earned Revenue'].sum():,.0f}")
+    k2.metric("Total Net Billed", f"{df_rr['Net Billed'].sum():,.0f}")
+    k3.metric("Unbilled WIP", f"{df_rr['Unbilled WIP (Asset)'].sum():,.0f}")
+    k4.metric("Deferred Revenue", f"{df_rr['Deferred Rev (Liability)'].sum():,.0f}")
+    st.dataframe(df_rr, use_container_width=True, hide_index=True)
+
+
+def _render_seller_settings(sb, tenant_id: str, seller: dict):
+    st.subheader("🏛️ Organization Tax, GST/LUT & Bank Profile")
+    with st.form("seller_profile_form"):
+        c1, c2, c3 = st.columns(3)
+        legal_name = c1.text_input("Legal Entity Name *", value=seller.get("legal_name", ""))
+        gstin = c2.text_input("GSTIN", value=seller.get("gstin", ""))
+        pan = c3.text_input("PAN", value=seller.get("pan", ""))
+        c4, c5, c6 = st.columns(3)
+        state_name = c4.text_input("Registered Home State *", value=seller.get("state_name", "Telangana"))
+        lut_number = c5.text_input("Export LUT Bond Number", value=seller.get("lut_number", ""))
+        inv_prefix = c6.text_input("Invoice Prefix", value=seller.get("invoice_prefix", "INV"))
+        address = st.text_input("Registered Office Address", value=seller.get("address", ""))
+        bank_details = st.text_area("Bank & Remittance Instructions", value=seller.get("bank_details", ""))
+        if st.form_submit_button("💾 Save Billing Profile", type="primary"):
+            sb.table("ll_tenant_billing_profile").update({
+                "legal_name": legal_name.strip(), "gstin": gstin.strip(), "pan": pan.strip(),
+                "state_name": state_name.strip(), "lut_number": lut_number.strip(),
+                "invoice_prefix": inv_prefix.strip() or "INV", "address": address.strip(), "bank_details": bank_details.strip()
+            }).eq("tenant_id", tenant_id).execute()
+            st.success("Billing & Tax profile updated!")
+            st.rerun()
+
+
+def render_billing_revrec(actor_login_id: str):
+    sb = get_supabase()
+    tenant_id = st.session_state.get("active_tenant_id") or "TENANT-DEFAULT"
+    seller = _get_seller_profile(sb, tenant_id)
+    t_wip, t_inv, t_rr, t_cfg = st.tabs([
+        "⚡ Unbilled WIP & Run Billing", "📄 Invoice & Credit Note Ledger",
+        "📊 RevRec & Deferred Revenue", "🏛️ Tax & Bank Profile"
+    ])
+    with t_wip:
+        _render_run_billing(sb, tenant_id, actor_login_id, seller)
+    with t_inv:
+        _render_invoice_ledger(sb, tenant_id, actor_login_id, seller)
+    with t_rr:
+        _render_revrec_ledger(sb, tenant_id)
+    with t_cfg:
+        _render_seller_settings(sb, tenant_id, seller)
