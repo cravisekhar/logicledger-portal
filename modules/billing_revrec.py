@@ -325,3 +325,109 @@ def render_billing_revrec(actor_login_id: str):
         _render_revrec_ledger(sb, tenant_id)
     with t_cfg:
         _render_seller_settings(sb, tenant_id, seller)
+
+def render_client_portal_reports(client_name: str, bill_csv_url: str = "", ts_csv_url: str = ""):
+    sb = get_supabase()
+    tenant_id = st.session_state.get("active_tenant_id") or "TENANT-DEFAULT"
+    seller = _get_seller_profile(sb, tenant_id)
+    clean_client = client_name.strip().lower()
+
+    t_bill, t_log = st.tabs(["💰 Billing & Scope Summary", "🕒 Verified Timesheet Log"])
+
+    with t_bill:
+        all_invs = sb.table("ll_invoices").select("*, ll_projects(project_code, project_name, billing_model)").order("invoice_date", desc=True).execute().data or []
+        c_invs = [i for i in all_invs if str(i.get("client_name") or "").strip().lower() == clean_client and i.get("status") != "Draft"]
+
+        if c_invs:
+            tot_billed = sum(float(i["total_amount"]) * (-1 if i["doc_type"] == "Credit Note" else 1) for i in c_invs)
+            tot_paid = sum(float(i.get("amount_paid") or 0) for i in c_invs if i["doc_type"] == "Invoice")
+            bal_due = max(0.0, tot_billed - tot_paid)
+            curr = c_invs[0].get("currency", "INR")
+
+            k1, k2, k3 = st.columns(3)
+            k1.metric("Total Billed (Incl. Tax)", f"{curr} {tot_billed:,.2f}")
+            k2.metric("Total Paid", f"{curr} {tot_paid:,.2f}")
+            k3.metric("Balance Outstanding", f"{curr} {bal_due:,.2f}")
+
+            df_c = pd.DataFrame([{
+                "Doc #": i["invoice_number"], "Type": i["doc_type"],
+                "Project": (i.get("ll_projects") or {}).get("project_code", ""),
+                "Period": f"{str(i['billing_period_start'])[:10]} to {str(i['billing_period_end'])[:10]}",
+                "Taxable": float(i["subtotal_amount"]) + float(i["overage_amount"]),
+                "Total": float(i["total_amount"]), "Status": i["status"]
+            } for i in c_invs])
+            st.dataframe(df_c, use_container_width=True, hide_index=True)
+
+            pick_doc = st.selectbox("Download Official Tax Invoice / Credit Note PDF", [i["invoice_number"] for i in c_invs], key="client_pdf_pick")
+            sel_i = next(i for i in c_invs if i["invoice_number"] == pick_doc)
+            i_lines = sb.table("ll_invoice_lines").select("*").eq("invoice_id", sel_i["invoice_id"]).execute().data or []
+            pdf_bytes = generate_invoice_pdf_bytes(sel_i, i_lines, seller, sel_i.get("ll_projects") or {})
+            st.download_button(f"⬇️ Download {pick_doc}.pdf", data=pdf_bytes, file_name=f"{pick_doc}.pdf", mime="application/pdf", type="primary")
+        else:
+            # Fallback to Google Sheets if no Supabase invoices exist yet
+            df_b = pd.DataFrame()
+            try:
+                all_b = pd.read_csv(bill_csv_url)
+                all_b.columns = [c.strip() for c in all_b.columns]
+                col_b = next((c for c in all_b.columns if c.lower() == "client_name"), None)
+                if col_b:
+                    df_b = all_b[all_b[col_b].astype(str).str.strip().str.lower() == clean_client].copy()
+            except Exception:
+                pass
+            if df_b.empty:
+                st.info("No invoices issued yet for your account.")
+            else:
+                st.dataframe(df_b, use_container_width=True, hide_index=True)
+    with t_log:
+        entries = sb.table("ll_timesheet_entries").select(
+            "*, ll_timesheets(employee_login_id, week_start_date), ll_projects(project_code, project_name, client_name), ll_tasks(task_name, is_billable)"
+        ).eq("line_status", "Approved").execute().data or []
+        users_map = {u["login_id"]: u["full_name"] for u in (sb.table("ll_users").select("login_id, full_name").execute().data or [])}
+
+        c_rows, pending_ack_ids = [], []
+        for e in entries:
+            p = e.get("ll_projects") or {}
+            t = e.get("ll_tasks") or {}
+            if str(p.get("client_name") or "").strip().lower() != clean_client or not t.get("is_billable"):
+                continue
+            hrs = sum(float(e.get(d) or 0.0) for d in DB_DAY_COLS)
+            if hrs <= 0:
+                continue
+            wk = e.get("ll_timesheets") or {}
+            ack_st = e.get("client_ack_status") or "Pending Client Review"
+            if ack_st == "Pending Client Review":
+                pending_ack_ids.append(e["entry_id"])
+            c_rows.append({
+                "Week": str(wk.get("week_start_date", ""))[:10],
+                "Consultant": users_map.get(wk.get("employee_login_id", ""), wk.get("employee_login_id", "")),
+                "Project": f"{p.get('project_code')} — {p.get('project_name')}",
+                "Task": t.get("task_name"), "Approved Hrs": hrs,
+                "Work Notes": e.get("work_notes") or "", "Client Sign-Off": ack_st
+            })
+
+        if c_rows:
+            df_log = pd.DataFrame(c_rows)
+            st.dataframe(df_log, use_container_width=True, hide_index=True)
+            st.download_button("⬇️ Download Verified Timesheet Log (.csv)", data=df_log.to_csv(index=False).encode("utf-8"),
+                               file_name=f"{client_name.replace(' ', '_')}_Verified_Logs.csv", mime="text/csv")
+
+            if pending_ack_ids:
+                with st.expander(f"✍️ Client Sign-Off ({len(pending_ack_ids)} unacknowledged log entries)", expanded=True):
+                    ack_note = st.text_input("Optional Sign-Off Note or Query Details", key="client_ack_note")
+                    b1, b2 = st.columns(2)
+                    if b1.button("✅ Acknowledge All Verified Logs", type="primary", use_container_width=True):
+                        for eid in pending_ack_ids:
+                            sb.table("ll_timesheet_entries").update({
+                                "client_ack_status": "Acknowledged", "client_ack_notes": ack_note.strip() or "Acknowledged by client"
+                            }).eq("entry_id", eid).execute()
+                        st.success("Thank you! Logs acknowledged.")
+                        st.rerun()
+                    if b2.button("🚩 Flag Query for Account Manager", use_container_width=True) and ack_note.strip():
+                        for eid in pending_ack_ids:
+                            sb.table("ll_timesheet_entries").update({
+                                "client_ack_status": "Query Flagged", "client_ack_notes": ack_note.strip()
+                            }).eq("entry_id", eid).execute()
+                        st.warning("Query flagged for your Project Manager.")
+                        st.rerun()
+        else:
+            st.info("No verified timesheet logs published yet for your account.")
