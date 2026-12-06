@@ -172,7 +172,7 @@ st.markdown("""
         position: absolute !important; pointer-events: none !important;
     }
     [data-testid="stMainBlockContainer"], [data-testid="stAppViewBlockContainer"], .block-container {
-        padding-top: 12px !important; padding-left: 24px !important;
+        padding-top: 52px !important; padding-left: 24px !important;
         padding-right: 24px !important; padding-bottom: 24px !important; max-width: 100% !important;
     }
     .full-banner {
