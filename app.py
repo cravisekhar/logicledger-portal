@@ -16,6 +16,8 @@ from modules.resource_tasks import render_team_management, render_tasks_and_allo
 from modules.timesheets import render_employee_timesheet, render_pm_approvals, render_timesheet_reports
 from modules.dashboards import render_admin_dashboard, render_pm_dashboard, render_client_overview
 from modules.billing_revrec import render_billing_revrec
+from modules.billing_revrec import render_billing_revrec, render_client_portal_reports
+
 
 
 st.set_page_config(
