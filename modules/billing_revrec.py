@@ -326,7 +326,7 @@ def render_billing_revrec(actor_login_id: str):
     with t_cfg:
         _render_seller_settings(sb, tenant_id, seller)
 
-def render_client_portal_reports(client_name: str, bill_csv_url: str = "", ts_csv_url: str = ""):
+def render_client_portal_reports(client_name: str):
     sb = get_supabase()
     tenant_id = st.session_state.get("active_tenant_id") or "TENANT-DEFAULT"
     seller = _get_seller_profile(sb, tenant_id)
@@ -364,20 +364,9 @@ def render_client_portal_reports(client_name: str, bill_csv_url: str = "", ts_cs
             pdf_bytes = generate_invoice_pdf_bytes(sel_i, i_lines, seller, sel_i.get("ll_projects") or {})
             st.download_button(f"⬇️ Download {pick_doc}.pdf", data=pdf_bytes, file_name=f"{pick_doc}.pdf", mime="application/pdf", type="primary")
         else:
-            # Fallback to Google Sheets if no Supabase invoices exist yet
-            df_b = pd.DataFrame()
-            try:
-                all_b = pd.read_csv(bill_csv_url)
-                all_b.columns = [c.strip() for c in all_b.columns]
-                col_b = next((c for c in all_b.columns if c.lower() == "client_name"), None)
-                if col_b:
-                    df_b = all_b[all_b[col_b].astype(str).str.strip().str.lower() == clean_client].copy()
-            except Exception:
-                pass
-            if df_b.empty:
-                st.info("No invoices issued yet for your account.")
-            else:
-                st.dataframe(df_b, use_container_width=True, hide_index=True)
+            
+            st.info("No invoices issued yet for your account.")
+
     with t_log:
         entries = sb.table("ll_timesheet_entries").select(
             "*, ll_timesheets(employee_login_id, week_start_date), ll_projects(project_code, project_name, client_name), ll_tasks(task_name, is_billable)"
