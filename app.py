@@ -20,7 +20,7 @@ st.set_page_config(
     page_title="LogicLedger Systems | Enterprise RevOps & PSA Portal",
     page_icon="📊",
     layout="wide",
-    initial_sidebar_state="collapsed"
+    initial_sidebar_state="expanded"
 )
 
 raw_sheet = str(st.secrets["SHEET_ID"]).strip().replace('"', '').replace("'", "")
@@ -107,10 +107,39 @@ def is_same_as_old_password(login_id: str, new_pwd: str) -> bool:
 st.markdown("""
     <style>
     [data-testid="stToolbar"] { visibility: hidden !important; display: none !important; }
-    [data-testid="stHeader"] { display: none !important; }
     [data-testid="stDecoration"] { display: none !important; }
     #MainMenu { visibility: hidden !important; }
     footer { visibility: hidden !important; }
+    [data-testid="stHeader"] { background: transparent !important; height: 2.2rem !important; }
+
+    /* Enterprise Left Sidebar Styling */
+    [data-testid="stSidebar"] {
+        background-color: #0F172A !important;
+        border-right: 1px solid #1E293B !important;
+    }
+    [data-testid="stSidebar"] * { color: #E2E8F0 !important; }
+    [data-testid="stSidebar"] div.stButton > button {
+        width: 100%;
+        text-align: left !important;
+        justify-content: flex-start !important;
+        background: transparent !important;
+        border: 1px solid transparent !important;
+        border-radius: 8px !important;
+        padding: 10px 14px !important;
+        font-weight: 500 !important;
+        margin-bottom: 2px !important;
+    }
+    [data-testid="stSidebar"] div.stButton > button:hover {
+        background: rgba(16, 185, 129, 0.14) !important;
+        border-color: rgba(16, 185, 129, 0.35) !important;
+    }
+    [data-testid="stSidebar"] div.stButton > button[kind="primary"] {
+        background: linear-gradient(90deg, #065F46 0%, #047857 100%) !important;
+        border-left: 4px solid #10B981 !important;
+        color: #FFFFFF !important;
+        font-weight: 700 !important;
+    }
+
     iframe[title="extra_streamlit_components.CookieManager.cookie_manager"] {
         opacity: 0 !important; height: 0px !important; width: 0px !important;
         position: absolute !important; pointer-events: none !important;
@@ -252,39 +281,58 @@ user = st.session_state.auth_user
 role_label = user["role"].replace("_", " ").upper()
 logo_html = f'<img src="{user["logo_url"]}" class="client-logo-img" alt="Logo" />' if user.get("logo_url") else ""
 
-st.markdown(
-    f'<div class="full-banner"><div class="banner-left">{logo_html}<div>'
-    f'<div class="banner-title">LogicLedger Systems — {user["display_name"]}</div>'
-    f'<div class="banner-sub"><span class="role-pill">{role_label}</span> Contract-to-Cash &amp; Service Operations Intelligence</div>'
-    f'</div></div></div>',
-    unsafe_allow_html=True
-)
-
 effective_tenant_id = user.get("tenant_id")
 tenant_rec, role_rec = None, None
 
-if user["role"] == "super_admin":
-    all_tenants = sb.table("ll_tenants").select("*").order("company_name").execute().data or []
-    nav_left, nav_mid, prof_col = st.columns([4.8, 2.0, 1.2])
-    with nav_mid:
+with st.sidebar:
+    st.markdown("### 📊 LogicLedger")
+    st.caption("Enterprise RevOps & PSA")
+    if user["role"] == "super_admin":
+        all_tenants = sb.table("ll_tenants").select("*").order("company_name").execute().data or []
         if all_tenants:
             t_map = {t["tenant_id"]: f"🏢 {t['company_name']}" for t in all_tenants}
-            effective_tenant_id = st.selectbox("Active Organization", list(t_map.keys()),
-                                               format_func=lambda k: t_map[k], label_visibility="collapsed")
+            effective_tenant_id = st.selectbox("Organization", list(t_map.keys()), format_func=lambda k: t_map[k])
             tenant_rec = next((t for t in all_tenants if t["tenant_id"] == effective_tenant_id), None)
-else:
-    nav_left, prof_col = st.columns([6.8, 1.2])
-    if effective_tenant_id:
+    elif effective_tenant_id:
         t_rows = sb.table("ll_tenants").select("*").eq("tenant_id", effective_tenant_id).execute().data
         tenant_rec = t_rows[0] if t_rows else None
+        if tenant_rec:
+            st.caption(f"🏢 **{tenant_rec['company_name']}**")
         r_query = sb.table("ll_roles").select("*").eq("tenant_id", effective_tenant_id)
         r_rows = (r_query.eq("role_id", user["role_id"]).execute().data if user.get("role_id")
                   else r_query.eq("role_name", user["role"]).execute().data)
         role_rec = r_rows[0] if r_rows else None
 
-allowed_modules, perms = get_effective_access(user, tenant_rec, role_rec)
-st.session_state["active_tenant_id"] = effective_tenant_id
-st.session_state["active_permissions"] = perms
+    allowed_modules, perms = get_effective_access(user, tenant_rec, role_rec)
+    st.session_state["active_tenant_id"] = effective_tenant_id
+    st.session_state["active_permissions"] = perms
+
+    if "active_module" not in st.session_state or st.session_state.active_module not in allowed_modules:
+        st.session_state.active_module = allowed_modules[0]
+
+    st.divider()
+    for mod_key in allowed_modules:
+        is_active = (st.session_state.active_module == mod_key)
+        if st.button(
+            MODULE_REGISTRY[mod_key]["label"],
+            key=f"nav_btn_{mod_key}",
+            type="primary" if is_active else "secondary",
+            use_container_width=True,
+        ):
+            st.session_state.active_module = mod_key
+            st.rerun()
+
+selected_module = st.session_state.active_module
+
+banner_col, prof_col = st.columns([6.8, 1.2])
+with banner_col:
+    st.markdown(
+        f'<div class="full-banner"><div class="banner-left">{logo_html}<div>'
+        f'<div class="banner-title">LogicLedger Systems — {user["display_name"]}</div>'
+        f'<div class="banner-sub"><span class="role-pill">{role_label}</span> {MODULE_REGISTRY[selected_module]["label"]}</div>'
+        f'</div></div></div>',
+        unsafe_allow_html=True
+    )
 
 with prof_col:
     with st.popover(f"👤 {user['display_name'].split()[0]}", use_container_width=True):
@@ -318,18 +366,6 @@ with prof_col:
             time.sleep(0.35)
             st.rerun()
 
-with nav_left:
-    selected_module = st.segmented_control(
-        "Workspace Module",
-        options=allowed_modules,
-        default=allowed_modules[0],
-        format_func=lambda k: MODULE_REGISTRY[k]["label"],
-        selection_mode="single",
-        label_visibility="collapsed",
-        key="top_module_nav",
-    ) or allowed_modules[0]
-
-st.divider()
 if selected_module == "home":
     if user["role"] == "client":
         t_ov, t_bi = st.tabs(["🏠 Account Overview", "📊 Executive BI Dashboard"])
