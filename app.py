@@ -454,49 +454,8 @@ elif selected_module == "timesheets":
 
 elif selected_module == "reports":
     if user["role"] == "client":
-        client_name = user["client_name"]
-        df_b, df_t = pd.DataFrame(), pd.DataFrame()
-        try:
-            all_b = pd.read_csv(bill_url)
-            all_b.columns = [c.strip() for c in all_b.columns]
-            col_b = next((c for c in all_b.columns if c.lower() == "client_name"), None)
-            if col_b:
-                df_b = all_b[all_b[col_b].astype(str).str.strip() == client_name.strip()].copy()
-        except Exception:
-            pass
-        try:
-            all_t = pd.read_csv(ts_url)
-            all_t.columns = [c.strip() for c in all_t.columns]
-            col_t = next((c for c in all_t.columns if c.lower() == "client_name"), None)
-            if col_t:
-                df_t = all_t[all_t[col_t].astype(str).str.strip() == client_name.strip()].copy()
-        except Exception:
-            pass
+        render_client_portal_reports(user["client_name"])
 
-        t_bill, t_log = st.tabs(["💰 Billing & Scope Summary", "🕒 Verified Timesheet Log"])
-        with t_bill:
-            if df_b.empty:
-                st.info("Your billing summary table is being updated for the current cycle.")
-            else:
-                k1, k2, k3, k4 = st.columns(4)
-                k1.metric("Verified Billable", f"₹{df_b['Subtotal'].sum():,.0f}")
-                k2.metric("Recovered Scope Leakage", f"₹{df_b['Recovered_Leakage'].sum():,.0f}")
-                k3.metric("Total Invoice (Incl. Tax)", f"₹{df_b['Invoice_Total'].sum():,.0f}")
-                k4.metric("Verified Hours", f"{df_b['Logged_Hrs'].sum():,.1f} hrs")
-                drop_cols = [c for c in all_b.columns if c.lower() == "client_name"]
-                st.dataframe(df_b.drop(columns=drop_cols), use_container_width=True, hide_index=True)
-        with t_log:
-            if df_t.empty:
-                st.info("No timesheet entries published yet for this cycle.")
-            else:
-                display_cols = [c for c in ["Date", "Employee", "Project_Name", "Task", "Hours", "Status", "Billable_Amt"] if c in df_t.columns]
-                st.dataframe(df_t[display_cols], use_container_width=True, hide_index=True)
-                st.download_button(
-                    label="⬇ Download Verified Timesheets (.csv)",
-                    data=df_t[display_cols].to_csv(index=False).encode("utf-8"),
-                    file_name=f"{client_name.replace(' ', '_')}_Verified_Timesheets.csv",
-                    mime="text/csv"
-                )
     else:
         t_ts_rep, t_client_bi = st.tabs(["📊 Timesheet & Utilization Reports", "📈 Client BI Previewer"])
         with t_ts_rep:
