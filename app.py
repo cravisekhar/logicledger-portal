@@ -106,11 +106,17 @@ def is_same_as_old_password(login_id: str, new_pwd: str) -> bool:
     return False
 st.markdown("""
     <style>
-    [data-testid="stToolbar"] { visibility: hidden !important; display: none !important; }
+    [data-testid="stAppDeployButton"] { display: none !important; }
+    [data-testid="stMainMenu"] { display: none !important; }
     [data-testid="stDecoration"] { display: none !important; }
     #MainMenu { visibility: hidden !important; }
     footer { visibility: hidden !important; }
-    [data-testid="stHeader"] { background: transparent !important; height: 2.2rem !important; }
+    [data-testid="stHeader"] { background: transparent !important; }
+    [data-testid="stExpandSidebarButton"], [data-testid="stSidebarCollapseButton"] {
+        visibility: visible !important;
+        display: flex !important;
+        z-index: 999999 !important;
+    }
 
     /* Enterprise Left Sidebar Styling */
     [data-testid="stSidebar"] {
