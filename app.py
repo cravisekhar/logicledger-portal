@@ -112,8 +112,12 @@ st.markdown("""
     #MainMenu { visibility: hidden !important; }
     footer { visibility: hidden !important; }
     [data-testid="stHeader"] { background: transparent !important; }
+
     [data-testid="stExpandSidebarButton"], [data-testid="stSidebarCollapseButton"] {
-        /* Make the collapsed sidebar toggle an obvious, polished Menu button */
+        visibility: visible !important;
+        display: flex !important;
+        z-index: 999999 !important;
+    }
     [data-testid="stExpandSidebarButton"] {
         background-color: #064E3B !important;
         color: #FFFFFF !important;
@@ -133,16 +137,6 @@ st.markdown("""
     [data-testid="stExpandSidebarButton"] svg {
         fill: #34D399 !important;
         color: #34D399 !important;
-    }
-    [data-testid="stMainBlockContainer"], .block-container {
-        padding-top: 2.6rem !important;
-        padding-left: 32px !important;
-        padding-right: 32px !important;
-    }
-
-        visibility: visible !important;
-        display: flex !important;
-        z-index: 999999 !important;
     }
 
     /* Enterprise Left Sidebar Styling */
