@@ -319,11 +319,15 @@ with prof_col:
             st.rerun()
 
 with nav_left:
-    selected_module = st.radio(
-        "Workspace Module", options=allowed_modules,
+    selected_module = st.segmented_control(
+        "Workspace Module",
+        options=allowed_modules,
+        default=allowed_modules[0],
         format_func=lambda k: MODULE_REGISTRY[k]["label"],
-        horizontal=True, label_visibility="collapsed", key="top_module_nav"
-    )
+        selection_mode="single",
+        label_visibility="collapsed",
+        key="top_module_nav",
+    ) or allowed_modules[0]
 
 st.divider()
 if selected_module == "home":
