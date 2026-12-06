@@ -113,6 +113,33 @@ st.markdown("""
     footer { visibility: hidden !important; }
     [data-testid="stHeader"] { background: transparent !important; }
     [data-testid="stExpandSidebarButton"], [data-testid="stSidebarCollapseButton"] {
+        /* Make the collapsed sidebar toggle an obvious, polished Menu button */
+    [data-testid="stExpandSidebarButton"] {
+        background-color: #064E3B !important;
+        color: #FFFFFF !important;
+        border: 1px solid #10B981 !important;
+        border-radius: 8px !important;
+        padding: 4px 12px !important;
+        margin: 8px 0 0 16px !important;
+        box-shadow: 0 2px 6px rgba(0, 0, 0, 0.15) !important;
+    }
+    [data-testid="stExpandSidebarButton"]::after {
+        content: " Menu";
+        font-size: 0.82rem;
+        font-weight: 600;
+        margin-left: 6px;
+        color: #FFFFFF !important;
+    }
+    [data-testid="stExpandSidebarButton"] svg {
+        fill: #34D399 !important;
+        color: #34D399 !important;
+    }
+    [data-testid="stMainBlockContainer"], .block-container {
+        padding-top: 2.6rem !important;
+        padding-left: 32px !important;
+        padding-right: 32px !important;
+    }
+
         visibility: visible !important;
         display: flex !important;
         z-index: 999999 !important;
