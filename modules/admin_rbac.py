@@ -78,6 +78,7 @@ def _render_tenant_manager(supabase):
                         "is_active": True,
                     }).execute()
                     st.success(f"Organization '{company_name}' ({tid}) & Admin created!")
+                    st.cache_data.clear()
                     st.rerun()
 
     if tenants:
@@ -103,6 +104,7 @@ def _render_tenant_manager(supabase):
                         "subscribed_modules": e_mods, "allow_admin_role_builder": e_rb
                     }).eq("tenant_id", sel_tid).execute()
                     st.success("Organization updated!")
+                    st.cache_data.clear()
                     st.rerun()
 def _render_role_builder(supabase, user: dict, effective_tenant_id: str | None, permissions: dict):
     st.subheader("🛡️ Custom Role & Permission Builder")
@@ -149,6 +151,7 @@ def _render_role_builder(supabase, user: dict, effective_tenant_id: str | None, 
                         "is_system_role": False,
                     }).execute()
                     st.success(f"Custom role '{clean_name}' created!")
+                    st.cache_data.clear()
                     st.rerun()
 
     if roles:
@@ -179,6 +182,7 @@ def _render_role_builder(supabase, user: dict, effective_tenant_id: str | None, 
                         "allowed_modules": u_mods, "permissions": u_perms
                     }).eq("role_id", edit_rid).execute()
                     st.success(f"Updated role '{cur_r['role_name']}'!")
+                    st.cache_data.clear()
                     st.rerun()
 
 
