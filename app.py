@@ -18,6 +18,8 @@ from modules.dashboards import render_admin_dashboard, render_pm_dashboard, rend
 from modules.billing_revrec import render_billing_revrec
 from modules.billing_revrec import render_billing_revrec, render_client_portal_reports
 from modules.sow_governance import render_sow_governance
+from modules.timesheets import render_employee_timesheet, render_pm_approvals, render_timesheet_reports, render_external_timesheet_importer
+
 
 
 
@@ -451,6 +453,8 @@ elif selected_module == "timesheets":
         ts_tabs.append("🗓️ My Weekly Timesheet")
     if perms.get("can_approve_timesheets"):
         ts_tabs.append("✅ Team Approval Queue")
+    if perms.get("can_approve_timesheets") or perms.get("can_approve_projects") or user["role"] in ("super_admin", "admin"):
+        ts_tabs.append("📥 Import External Timesheets")
     if not ts_tabs:
         st.info("Timesheet entry is disabled for your user profile.")
     else:
@@ -464,6 +468,10 @@ elif selected_module == "timesheets":
             with rendered_tabs[idx]:
                 approver_mode = "admin" if (perms.get("can_approve_projects") or user["role"] in ("super_admin", "admin")) else "pm"
                 render_pm_approvals(user["login_id"], approver_mode)
+            idx += 1
+        if perms.get("can_approve_timesheets") or perms.get("can_approve_projects") or user["role"] in ("super_admin", "admin"):
+            with rendered_tabs[idx]:
+                render_external_timesheet_importer()
 
 elif selected_module == "reports":
     if user["role"] == "client":
