@@ -1,7 +1,7 @@
 from datetime import date, datetime, timedelta
 import pandas as pd
 import streamlit as st
-from shared.db import get_supabase_client
+from shared.db import get_supabase as get_supabase_client
 from shared.mailer import send_timesheet_reminder
 
 
