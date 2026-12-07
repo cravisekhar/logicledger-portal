@@ -113,6 +113,13 @@ def is_same_as_old_password(login_id: str, new_pwd: str) -> bool:
     except Exception:
         pass
     return False
+@st.cache_data(ttl=60, show_spinner=False)
+def _cached_tenants_and_roles():
+    sb_c = get_supabase()
+    tenants = sb_c.table("ll_tenants").select("*").order("company_name").execute().data or []
+    roles = sb_c.table("ll_roles").select("*").execute().data or []
+    return tenants, roles
+
 st.markdown("""
     <style>
     [data-testid="stAppDeployButton"] { display: none !important; }
@@ -148,10 +155,26 @@ st.markdown("""
         color: #34D399 !important;
     }
 
-    /* Enterprise Left Sidebar Styling */
+    /* Global Readable Typography (16px base) */
+    html, body, [class*="css"], .stMarkdown, .stText, p, label {
+        font-size: 16px !important;
+    }
+
+    /* Compact Left Sidebar & Crisp Sub-Menus */
     [data-testid="stSidebar"] {
         background-color: #0F172A !important;
         border-right: 1px solid #1E293B !important;
+    }
+    [data-testid="stSidebarHeader"] {
+        padding: 0.5rem 0.75rem 0 0.75rem !important;
+        min-height: 2rem !important;
+    }
+    [data-testid="stSidebarUserContent"] {
+        padding-top: 0.25rem !important;
+        padding-bottom: 1rem !important;
+    }
+    [data-testid="stSidebar"] hr {
+        margin: 0.45rem 0 !important;
     }
     [data-testid="stSidebar"] * { color: #E2E8F0 !important; }
     [data-testid="stSidebar"] div.stButton > button {
@@ -161,7 +184,8 @@ st.markdown("""
         background: transparent !important;
         border: 1px solid transparent !important;
         border-radius: 8px !important;
-        padding: 10px 14px !important;
+        padding: 8px 12px !important;
+        font-size: 15.5px !important;
         font-weight: 500 !important;
         margin-bottom: 2px !important;
     }
@@ -173,8 +197,10 @@ st.markdown("""
         background: linear-gradient(90deg, #065F46 0%, #047857 100%) !important;
         border-left: 4px solid #10B981 !important;
         color: #FFFFFF !important;
+        font-size: 15.5px !important;
         font-weight: 700 !important;
     }
+
 
     iframe[title="extra_streamlit_components.CookieManager.cookie_manager"] {
         opacity: 0 !important; height: 0px !important; width: 0px !important;
@@ -209,9 +235,16 @@ if "auth_user" not in st.session_state:
     st.session_state.auth_user = None
 if "logged_out" not in st.session_state:
     st.session_state.logged_out = False
+if "cookie_checked" not in st.session_state:
+    st.session_state.cookie_checked = False
 
 if st.session_state.auth_user is None and not st.session_state.logged_out:
     cookies = cookie_manager.get_all()
+    if not st.session_state.cookie_checked and not cookies:
+        st.session_state.cookie_checked = True
+        with st.spinner("Restoring your LogicLedger workspace..."):
+            time.sleep(0.35)
+        st.rerun()
     saved_cookie = cookies.get("ll_session") if isinstance(cookies, dict) else None
     restored = verify_token(saved_cookie)
     if restored:
@@ -319,25 +352,23 @@ logo_html = f'<img src="{user["logo_url"]}" class="client-logo-img" alt="Logo" /
 
 effective_tenant_id = user.get("tenant_id")
 tenant_rec, role_rec = None, None
+all_tenants, all_roles = _cached_tenants_and_roles()
 
 with st.sidebar:
-    st.markdown("### 📊 LogicLedger")
-    st.caption("Enterprise RevOps & PSA")
+    st.markdown("<h3 style='margin:0; padding:0;'>📊 LogicLedger</h3>", unsafe_allow_html=True)
     if user["role"] == "super_admin":
-        all_tenants = sb.table("ll_tenants").select("*").order("company_name").execute().data or []
         if all_tenants:
             t_map = {t["tenant_id"]: f"🏢 {t['company_name']}" for t in all_tenants}
-            effective_tenant_id = st.selectbox("Organization", list(t_map.keys()), format_func=lambda k: t_map[k])
+            effective_tenant_id = st.selectbox("Organization", list(t_map.keys()), format_func=lambda k: t_map[k], label_visibility="collapsed")
             tenant_rec = next((t for t in all_tenants if t["tenant_id"] == effective_tenant_id), None)
     elif effective_tenant_id:
-        t_rows = sb.table("ll_tenants").select("*").eq("tenant_id", effective_tenant_id).execute().data
-        tenant_rec = t_rows[0] if t_rows else None
+        tenant_rec = next((t for t in all_tenants if t["tenant_id"] == effective_tenant_id), None)
         if tenant_rec:
             st.caption(f"🏢 **{tenant_rec['company_name']}**")
-        r_query = sb.table("ll_roles").select("*").eq("tenant_id", effective_tenant_id)
-        r_rows = (r_query.eq("role_id", user["role_id"]).execute().data if user.get("role_id")
-                  else r_query.eq("role_name", user["role"]).execute().data)
-        role_rec = r_rows[0] if r_rows else None
+        if user.get("role_id"):
+            role_rec = next((r for r in all_roles if r.get("tenant_id") == effective_tenant_id and r.get("role_id") == user["role_id"]), None)
+        else:
+            role_rec = next((r for r in all_roles if r.get("tenant_id") == effective_tenant_id and r.get("role_name") == user["role"]), None)
 
     allowed_modules, perms = get_effective_access(user, tenant_rec, role_rec)
     st.session_state["active_tenant_id"] = effective_tenant_id
@@ -345,6 +376,31 @@ with st.sidebar:
 
     if "active_module" not in st.session_state or st.session_state.active_module not in allowed_modules:
         st.session_state.active_module = allowed_modules[0]
+
+    # Build dynamic sub-menu items per sidebar module
+    can_app_proj = bool(perms.get("can_approve_projects")) or user["role"] in ("super_admin", "admin")
+    can_comp = bool(perms.get("can_approve_timesheets") or perms.get("can_approve_projects") or user["role"] in ("super_admin", "admin"))
+    sub_menus = {
+        "projects": (
+            ["📝 Project Intake", "✅ SOW Ledger", "👥 Resource Allocations", "🛡️ CRs, POs & Rates"]
+            if can_app_proj else ["📝 Project Intake", "👥 Resource Allocations", "🛡️ CRs & PO Health"]
+        ),
+        "resources": (
+            ["👥 Team Directory", "🧑‍💻 Tasks & Assignments"]
+            if (perms.get("can_manage_users_roles") or user["role"] in ("super_admin", "admin")) else ["🧑‍💻 Tasks & Assignments"]
+        ),
+        "timesheets": (
+            (["🗓️ My Timesheet"] if user.get("timesheet_enabled", True) else [])
+            + (["✅ Approval Queue"] if perms.get("can_approve_timesheets") else [])
+            + (["📥 Import Timesheets", "📧 Compliance & Expenses"] if can_comp else ["💳 Project Expenses"])
+        ),
+        "reports": (
+            ["📄 Client Reports"] if user["role"] == "client"
+            else ["📊 Utilization Reports", "👥 Allocations & Bench", "📈 Client BI"]
+        ),
+        "billing": ["🧾 Invoicing & RevRec", "💳 Expense Approvals"],
+        "admin": ["🔐 Orgs & Roles", "🛡️ Period Lock & Settings"],
+    }
 
     st.divider()
     for mod_key in allowed_modules:
@@ -356,16 +412,33 @@ with st.sidebar:
             use_container_width=True,
         ):
             st.session_state.active_module = mod_key
+            st.session_state.active_sub = sub_menus.get(mod_key, [None])[0]
             st.rerun()
 
+        if is_active and mod_key in sub_menus and len(sub_menus[mod_key]) > 1:
+            subs = sub_menus[mod_key]
+            if st.session_state.get("active_sub") not in subs:
+                st.session_state.active_sub = subs[0]
+            chosen_sub = st.radio(
+                f"sub_{mod_key}",
+                subs,
+                index=subs.index(st.session_state.active_sub),
+                label_visibility="collapsed",
+                key=f"radio_sub_{mod_key}",
+            )
+            if chosen_sub != st.session_state.active_sub:
+                st.session_state.active_sub = chosen_sub
+                st.rerun()
 selected_module = st.session_state.active_module
+active_sub = st.session_state.get("active_sub", "")
 
 banner_col, prof_col = st.columns([6.8, 1.2])
 with banner_col:
+    sub_badge = f"  ›  {active_sub}" if active_sub and selected_module in sub_menus and len(sub_menus[selected_module]) > 1 else ""
     st.markdown(
         f'<div class="full-banner"><div class="banner-left">{logo_html}<div>'
         f'<div class="banner-title">LogicLedger Systems — {user["display_name"]}</div>'
-        f'<div class="banner-sub"><span class="role-pill">{role_label}</span> {MODULE_REGISTRY[selected_module]["label"]}</div>'
+        f'<div class="banner-sub"><span class="role-pill">{role_label}</span> {MODULE_REGISTRY[selected_module]["label"]}{sub_badge}</div>'
         f'</div></div></div>',
         unsafe_allow_html=True
     )
@@ -402,6 +475,8 @@ with prof_col:
             time.sleep(0.35)
             st.rerun()
 
+company_nm = tenant_rec["company_name"] if tenant_rec else "LogicLedger Systems"
+
 if selected_module == "home":
     if user["role"] == "client":
         t_ov, t_bi = st.tabs(["🏠 Account Overview", "📊 Executive BI Dashboard"])
@@ -414,124 +489,65 @@ if selected_module == "home":
     elif perms.get("can_approve_timesheets") or user["role"] == "pm":
         render_pm_dashboard(user["login_id"])
     else:
-        st.info(f"Welcome back, **{user['display_name']}**! Select **🕒 Timesheets** above to log your weekly hours.")
+        st.info(f"Welcome back, **{user['display_name']}**! Select **🕒 Timesheets** in the sidebar to log your weekly hours.")
 
 elif selected_module == "projects":
-    can_app_proj = bool(perms.get("can_approve_projects")) or user["role"] in ("super_admin", "admin")
     can_alloc = bool(perms.get("can_allocate_resources")) or user["role"] in ("super_admin", "admin")
     can_master = bool(perms.get("can_manage_master_data")) or user["role"] in ("super_admin", "admin")
-    if can_app_proj:
-        t_intake, t_ledger, t_alloc, t_gov = st.tabs([
-            "📝 Raise / Resubmit Project Request",
-            "✅ Approvals & Master SOW Ledger",
-            "👥 Resource Allocations",
-            "🛡️ Change Requests, POs & Rate History"
-        ])
-        with t_intake:
-            render_pm_project_request(user["login_id"])
-        with t_ledger:
-            render_admin_project_approvals(user["login_id"])
-        with t_alloc:
-            render_resource_allocations(user["login_id"], effective_tenant_id, can_alloc, can_master)
-        with t_gov:
-            render_sow_governance(user["login_id"], True)
+    if active_sub == "📝 Project Intake":
+        render_pm_project_request(user["login_id"])
+    elif active_sub == "✅ SOW Ledger":
+        render_admin_project_approvals(user["login_id"])
+    elif active_sub == "👥 Resource Allocations":
+        render_resource_allocations(user["login_id"], effective_tenant_id, can_alloc, can_master)
     else:
-        t_intake, t_alloc, t_gov = st.tabs([
-            "📝 Raise / Resubmit Project Request",
-            "👥 Resource Allocations",
-            "🛡️ Change Requests & PO Health"
-        ])
-        with t_intake:
-            render_pm_project_request(user["login_id"])
-        with t_alloc:
-            render_resource_allocations(user["login_id"], effective_tenant_id, can_alloc, can_master)
-        with t_gov:
-            render_sow_governance(user["login_id"], False)
-
+        render_sow_governance(user["login_id"], can_app_proj)
 
 elif selected_module == "resources":
-    actor_role = "admin" if (perms.get("can_approve_projects") or user["role"] in ("super_admin", "admin")) else "pm"
-    if perms.get("can_manage_users_roles") or user["role"] in ("super_admin", "admin"):
-        t_team, t_tasks = st.tabs(["👥 Team & User Directory", "🧑‍💻 Tasks & Resource Allocations"])
-        with t_team:
-            render_team_management()
-        with t_tasks:
-            render_tasks_and_allocations(actor_role, user["login_id"])
+    actor_role = "admin" if can_app_proj else "pm"
+    if active_sub == "👥 Team Directory":
+        render_team_management()
     else:
         render_tasks_and_allocations(actor_role, user["login_id"])
 
 elif selected_module == "timesheets":
-    company_nm = tenant_rec["company_name"] if tenant_rec else "LogicLedger Systems"
-    can_comp = bool(perms.get("can_approve_timesheets") or perms.get("can_approve_projects") or user["role"] in ("super_admin", "admin"))
-    ts_tabs = []
-    if user.get("timesheet_enabled", True):
-        ts_tabs.append("🗓️ My Weekly Timesheet")
-    if perms.get("can_approve_timesheets"):
-        ts_tabs.append("✅ Team Approval Queue")
-    if can_comp:
-        ts_tabs.append("📥 Import External Timesheets")
-        ts_tabs.append("📧 Compliance & Expenses")
+    if active_sub == "🗓️ My Timesheet":
+        render_employee_timesheet(user["login_id"], user["display_name"])
+    elif active_sub == "✅ Approval Queue":
+        approver_mode = "admin" if can_app_proj else "pm"
+        render_pm_approvals(user["login_id"], approver_mode)
+    elif active_sub == "📥 Import Timesheets":
+        render_external_timesheet_importer()
     else:
-        ts_tabs.append("💳 Project Expenses")
-
-    rendered_tabs = st.tabs(ts_tabs)
-    idx = 0
-    if user.get("timesheet_enabled", True):
-        with rendered_tabs[idx]:
-            render_employee_timesheet(user["login_id"], user["display_name"])
-        idx += 1
-    if perms.get("can_approve_timesheets"):
-        with rendered_tabs[idx]:
-            approver_mode = "admin" if (perms.get("can_approve_projects") or user["role"] in ("super_admin", "admin")) else "pm"
-            render_pm_approvals(user["login_id"], approver_mode)
-        idx += 1
-    if can_comp:
-        with rendered_tabs[idx]:
-            render_external_timesheet_importer()
-        idx += 1
-        with rendered_tabs[idx]:
-            render_governance_ops(user, effective_tenant_id, company_nm)
-    else:
-        with rendered_tabs[idx]:
-            render_governance_ops(user, effective_tenant_id, company_nm)
+        render_governance_ops(user, effective_tenant_id, company_nm)
 
 elif selected_module == "reports":
     if user["role"] == "client":
         render_client_portal_reports(user["client_name"])
     elif not (perms.get("can_view_reports") or user["role"] in ("super_admin", "admin")):
         st.warning("🔒 You do not have permission (`can_view_reports`) to view Reports. Ask your Admin to enable it in **Admin -> Roles & Permissions**.")
+    elif active_sub == "📊 Utilization Reports":
+        render_timesheet_reports()
+    elif active_sub == "👥 Allocations & Bench":
+        render_allocation_and_bench_reports(effective_tenant_id)
     else:
-        t_ts_rep, t_alloc_rep, t_client_bi = st.tabs([
-            "📊 Timesheet & Utilization Reports",
-            "👥 Project Allocations & Bench",
-            "📈 Client BI Previewer",
-        ])
-        with t_ts_rep:
-            render_timesheet_reports()
-        with t_alloc_rep:
-            render_allocation_and_bench_reports(effective_tenant_id)
-        with t_client_bi:
-            client_map = {u["client_name"]: u for _, u in USERS_CFG.items()}
-            if client_map:
-                sel_c = st.selectbox("Select Client Workspace:", list(client_map.keys()))
-                render_looker_iframe(client_map[sel_c].get("looker_embed_url", ""))
-            else:
-                st.info("Configure client Looker URLs in Secrets or Team Directory.")
+        client_map = {u["client_name"]: u for _, u in USERS_CFG.items()}
+        if client_map:
+            sel_c = st.selectbox("Select Client Workspace:", list(client_map.keys()))
+            render_looker_iframe(client_map[sel_c].get("looker_embed_url", ""))
+        else:
+            st.info("Configure client Looker URLs in Secrets or Team Directory.")
 
 elif selected_module == "admin":
-    company_nm = tenant_rec["company_name"] if tenant_rec else "LogicLedger Systems"
-    t_rbac, t_gov_admin = st.tabs(["🔐 Organizations, Roles & Permissions", "🛡️ Period Lock & Org Settings"])
-    with t_rbac:
+    if active_sub == "🔐 Orgs & Roles":
         render_admin_rbac(sb, user, effective_tenant_id, perms)
-    with t_gov_admin:
+    else:
         render_governance_ops(user, effective_tenant_id, company_nm)
 
 elif selected_module == "billing":
-    company_nm = tenant_rec["company_name"] if tenant_rec else "LogicLedger Systems"
-    t_bill, t_exp_bill = st.tabs(["🧾 Billing, Invoicing & RevRec", "💳 Expense Approvals & Audit"])
-    with t_bill:
+    if active_sub == "🧾 Invoicing & RevRec":
         render_billing_revrec(user["login_id"])
-    with t_exp_bill:
+    else:
         render_governance_ops(user, effective_tenant_id, company_nm)
 
 elif selected_module == "hr":
