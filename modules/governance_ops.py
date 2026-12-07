@@ -204,13 +204,13 @@ def _render_period_lock_tab(sb, tenant_id: str, current_user: dict):
         except Exception as exc:
             st.error(f"Could not lock period: {exc}")
 
-        res = (
-        sb.table("ll_locked_periods")
-        .select("*")
-        .eq("tenant_id", tenant_id)
-        .order("period_month", desc=True)
-        .execute()
-    )
+    res = (
+    sb.table("ll_locked_periods")
+    .select("*")
+    .eq("tenant_id", tenant_id)
+    .order("period_month", desc=True)
+    .execute()
+)
     records = res.data or []
     rec_map = {r["period_month"]: r for r in records}
 
@@ -254,14 +254,18 @@ def _render_period_lock_tab(sb, tenant_id: str, current_user: dict):
                     if len(u_reason.strip()) < 5:
                         st.error("Please enter a clear audit justification (minimum 5 characters).")
                     else:
-                        sb.table("ll_locked_periods").update(
+                        sb.table("ll_locked_periods").upsert(
                             {
+                                "tenant_id": tenant_id,
+                                "period_month": u_month,
                                 "is_locked": False,
                                 "unlock_reason": u_reason.strip(),
                                 "unlocked_by": actor,
                                 "unlocked_at": datetime.utcnow().isoformat(),
-                            }
-                        ).eq("tenant_id", tenant_id).eq("period_month", u_month).execute()
+                            },
+                            on_conflict="tenant_id,period_month",
+                        ).execute()
+
                         st.success(f"Period **{u_month}** unlocked and logged under `{actor}`.")
                         st.rerun()
 def _render_expenses_tab(sb, tenant_id: str, current_user: dict):
