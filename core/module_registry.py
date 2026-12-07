@@ -41,6 +41,10 @@ PERMISSION_REGISTRY = {
     "can_approve_timesheets": "Approve/Reject Team Timesheet Rows",
     "can_manage_users_roles": "Create/Edit Users & Custom Roles",
     "view_financial_rates": "View Bill Rates, Cost Rates & Project Margins",
+    "can_allocate_resources": "Allocate Resources to Projects & Manage Staffing",
+    "can_manage_master_data": "Manage Custom Roles, Billing Types & Master Lookups",
+    "can_view_reports": "Access Analytics, Utilization & Bench Reports",
+
 }
 
 
