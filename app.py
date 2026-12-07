@@ -20,6 +20,7 @@ from modules.billing_revrec import render_billing_revrec, render_client_portal_r
 from modules.sow_governance import render_sow_governance
 from modules.timesheets import render_employee_timesheet, render_pm_approvals, render_timesheet_reports, render_external_timesheet_importer
 from modules.governance_ops import render_governance_ops
+from modules.resource_allocations import render_resource_allocations, render_allocation_and_bench_reports
 
 
 
@@ -417,22 +418,33 @@ if selected_module == "home":
 
 elif selected_module == "projects":
     can_app_proj = bool(perms.get("can_approve_projects")) or user["role"] in ("super_admin", "admin")
+    can_alloc = bool(perms.get("can_allocate_resources")) or user["role"] in ("super_admin", "admin")
+    can_master = bool(perms.get("can_manage_master_data")) or user["role"] in ("super_admin", "admin")
     if can_app_proj:
-        t_intake, t_ledger, t_gov = st.tabs([
-            "📋 Raise / Resubmit Project Request",
+        t_intake, t_ledger, t_alloc, t_gov = st.tabs([
+            "📝 Raise / Resubmit Project Request",
             "✅ Approvals & Master SOW Ledger",
+            "👥 Resource Allocations",
             "🛡️ Change Requests, POs & Rate History"
         ])
         with t_intake:
             render_pm_project_request(user["login_id"])
         with t_ledger:
             render_admin_project_approvals(user["login_id"])
+        with t_alloc:
+            render_resource_allocations(user["login_id"], effective_tenant_id, can_alloc, can_master)
         with t_gov:
             render_sow_governance(user["login_id"], True)
     else:
-        t_intake, t_gov = st.tabs(["📋 Raise / Resubmit Project Request", "🛡️ Change Requests & PO Health"])
+        t_intake, t_alloc, t_gov = st.tabs([
+            "📝 Raise / Resubmit Project Request",
+            "👥 Resource Allocations",
+            "🛡️ Change Requests & PO Health"
+        ])
         with t_intake:
             render_pm_project_request(user["login_id"])
+        with t_alloc:
+            render_resource_allocations(user["login_id"], effective_tenant_id, can_alloc, can_master)
         with t_gov:
             render_sow_governance(user["login_id"], False)
 
@@ -486,10 +498,18 @@ elif selected_module == "timesheets":
 elif selected_module == "reports":
     if user["role"] == "client":
         render_client_portal_reports(user["client_name"])
+    elif not (perms.get("can_view_reports") or user["role"] in ("super_admin", "admin")):
+        st.warning("🔒 You do not have permission (`can_view_reports`) to view Reports. Ask your Admin to enable it in **Admin -> Roles & Permissions**.")
     else:
-        t_ts_rep, t_client_bi = st.tabs(["📊 Timesheet & Utilization Reports", "📈 Client BI Previewer"])
+        t_ts_rep, t_alloc_rep, t_client_bi = st.tabs([
+            "📊 Timesheet & Utilization Reports",
+            "👥 Project Allocations & Bench",
+            "📈 Client BI Previewer",
+        ])
         with t_ts_rep:
             render_timesheet_reports()
+        with t_alloc_rep:
+            render_allocation_and_bench_reports(effective_tenant_id)
         with t_client_bi:
             client_map = {u["client_name"]: u for _, u in USERS_CFG.items()}
             if client_map:
