@@ -132,6 +132,10 @@ def _render_run_billing(sb, tenant_id: str, actor_id: str, seller: dict):
         if curr != "INR":
             fx_rate = st.number_input(f"FX Rate (1 {curr} to INR)", min_value=0.01, value=84.50, step=0.25)
 
+        include_exps = True
+        if raw_exps:
+            include_exps = st.checkbox(f"Include {len(raw_exps)} Approved Pass-Through Expense(s) on this Invoice", value=True)
+
         milestone_amt, milestone_desc = 0.0, ""
         if b_model in ("Monthly Retainer", "Fixed Milestone"):
             m1, m2 = st.columns([2, 1])
@@ -141,21 +145,28 @@ def _render_run_billing(sb, tenant_id: str, actor_id: str, seller: dict):
 
         inv_notes = st.text_input("Invoice Notes / Client PO Reference", placeholder="e.g., PO #PO-88412")
         if st.form_submit_button("🧾 Generate & Issue Tax Invoice", type="primary"):
+            inv_dt = date.today()
+            locked, lock_lbl = is_date_in_locked_period(sb, tenant_id, inv_dt)
+            if locked:
+                st.error(f"Cannot issue invoice in locked accounting period **{lock_lbl}**.")
+                st.stop()
+
             lines_to_save = []
             subtotal, overage_amt = 0.0, 0.0
 
             if b_model == "T&M":
-                if df_wip.empty:
-                    st.error("T&M billing requires at least one approved unbilled timesheet row.")
+                if df_wip.empty and not (include_exps and raw_exps):
+                    st.error("T&M billing requires at least one approved unbilled timesheet or expense row.")
                     st.stop()
-                for (emp, task, rate), grp in df_wip.groupby(["Employee", "Task", "Rate"]):
-                    h = float(grp["Hours"].sum())
-                    amt = round(h * float(rate), 2)
-                    subtotal += amt
-                    lines_to_save.append({
-                        "description": f"{emp} - {task}", "hsn_sac": "998314",
-                        "quantity_hrs": h, "unit_rate": float(rate), "line_amount": amt, "line_type": "Billable Hours"
-                    })
+                if not df_wip.empty:
+                    for (emp, task, rate), grp in df_wip.groupby(["Employee", "Task", "Rate"]):
+                        h = float(grp["Hours"].sum())
+                        amt = round(h * float(rate), 2)
+                        subtotal += amt
+                        lines_to_save.append({
+                            "description": f"{emp} - {task}", "hsn_sac": "998314",
+                            "quantity_hrs": h, "unit_rate": float(rate), "line_amount": amt, "line_type": "Billable Hours"
+                        })
             elif b_model == "Monthly Retainer":
                 subtotal = round(milestone_amt, 2)
                 lines_to_save.append({
@@ -172,28 +183,42 @@ def _render_run_billing(sb, tenant_id: str, actor_id: str, seller: dict):
                         "line_amount": overage_amt, "line_type": "Overage Hours"
                     })
             else:
-                if milestone_amt <= 0:
+                if milestone_amt <= 0 and not (include_exps and raw_exps):
                     st.error("Please enter a Milestone Fee Amount greater than 0.")
                     st.stop()
-                subtotal = round(milestone_amt, 2)
-                lines_to_save.append({
-                    "description": milestone_desc or "Fixed Milestone Deliverable", "hsn_sac": "998314",
-                    "quantity_hrs": total_wip_hrs, "unit_rate": subtotal, "line_amount": subtotal, "line_type": "Milestone"
-                })
+                if milestone_amt > 0:
+                    subtotal = round(milestone_amt, 2)
+                    lines_to_save.append({
+                        "description": milestone_desc or "Fixed Milestone Deliverable", "hsn_sac": "998314",
+                        "quantity_hrs": total_wip_hrs, "unit_rate": subtotal, "line_amount": subtotal, "line_type": "Milestone"
+                    })
+
+            if include_exps and raw_exps:
+                for x in raw_exps:
+                    e_amt = round(float(x["amount"]), 2)
+                    subtotal = round(subtotal + e_amt, 2)
+                    lines_to_save.append({
+                        "description": f"Expense ({x['category']} - {x['expense_date']}): {x['description']}",
+                        "hsn_sac": "998314", "quantity_hrs": 1.0, "unit_rate": e_amt,
+                        "line_amount": e_amt, "line_type": "Pass-Through Expense"
+                    })
+
+            org_cfg = get_org_settings(sb, tenant_id)
+            pay_days = int(org_cfg.get("default_payment_terms_days") or 30)
             taxable = round(subtotal + overage_amt, 2)
             tax_rule = proj.get("tax_type", "18% GST")
             cgst, sgst, igst = _compute_taxes(taxable, tax_rule, seller.get("state_name", "Telangana"), client_state)
             grand_total = round(taxable + cgst + sgst + igst, 2)
             inr_equiv = round(grand_total * fx_rate, 2)
             seq = int(seller.get("next_invoice_seq") or 1001)
-            inv_num = f"{seller.get('invoice_prefix', 'INV')}-{date.today().year}-{seq}"
+            inv_num = f"{seller.get('invoice_prefix', 'INV')}-{inv_dt.year}-{seq}"
 
             inserted = sb.table("ll_invoices").insert({
                 "tenant_id": tenant_id, "invoice_number": inv_num, "doc_type": "Invoice",
                 "project_id": pid, "client_name": proj["client_name"], "client_gstin": client_gstin.strip(),
                 "client_state": client_state.strip(), "billing_period_start": str(p_start),
-                "billing_period_end": str(p_end), "invoice_date": str(date.today()),
-                "due_date": str(date.today() + timedelta(days=30)), "currency": curr,
+                "billing_period_end": str(p_end), "invoice_date": str(inv_dt),
+                "due_date": str(inv_dt + timedelta(days=pay_days)), "currency": curr,
                 "fx_rate_to_inr": fx_rate, "subtotal_amount": subtotal, "overage_amount": overage_amt,
                 "tax_rule": tax_rule, "cgst_amount": cgst, "sgst_amount": sgst, "igst_amount": igst,
                 "total_amount": grand_total, "inr_equivalent_total": inr_equiv,
@@ -206,6 +231,9 @@ def _render_run_billing(sb, tenant_id: str, actor_id: str, seller: dict):
                 sb.table("ll_invoice_lines").insert(ln).execute()
             for eid in entry_ids_to_lock:
                 sb.table("ll_timesheet_entries").update({"invoice_id": new_inv_id}).eq("entry_id", eid).execute()
+            if include_exps and exp_ids_to_lock:
+                for xid in exp_ids_to_lock:
+                    sb.table("ll_expenses").update({"invoice_id": new_inv_id}).eq("expense_id", xid).execute()
 
             sb.table("ll_tenant_billing_profile").update({"next_invoice_seq": seq + 1}).eq("tenant_id", tenant_id).execute()
             st.success(f"Invoice **{inv_num}** generated for **{curr} {grand_total:,.2f}**!")
