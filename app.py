@@ -19,6 +19,7 @@ from modules.billing_revrec import render_billing_revrec
 from modules.billing_revrec import render_billing_revrec, render_client_portal_reports
 from modules.sow_governance import render_sow_governance
 from modules.timesheets import render_employee_timesheet, render_pm_approvals, render_timesheet_reports, render_external_timesheet_importer
+from modules.governance_ops import render_governance_ops
 
 
 
@@ -448,35 +449,43 @@ elif selected_module == "resources":
         render_tasks_and_allocations(actor_role, user["login_id"])
 
 elif selected_module == "timesheets":
+    company_nm = tenant_rec["company_name"] if tenant_rec else "LogicLedger Systems"
+    can_comp = bool(perms.get("can_approve_timesheets") or perms.get("can_approve_projects") or user["role"] in ("super_admin", "admin"))
     ts_tabs = []
     if user.get("timesheet_enabled", True):
         ts_tabs.append("🗓️ My Weekly Timesheet")
     if perms.get("can_approve_timesheets"):
         ts_tabs.append("✅ Team Approval Queue")
-    if perms.get("can_approve_timesheets") or perms.get("can_approve_projects") or user["role"] in ("super_admin", "admin"):
+    if can_comp:
         ts_tabs.append("📥 Import External Timesheets")
-    if not ts_tabs:
-        st.info("Timesheet entry is disabled for your user profile.")
+        ts_tabs.append("📧 Compliance & Expenses")
     else:
-        rendered_tabs = st.tabs(ts_tabs)
-        idx = 0
-        if user.get("timesheet_enabled", True):
-            with rendered_tabs[idx]:
-                render_employee_timesheet(user["login_id"], user["display_name"])
-            idx += 1
-        if perms.get("can_approve_timesheets"):
-            with rendered_tabs[idx]:
-                approver_mode = "admin" if (perms.get("can_approve_projects") or user["role"] in ("super_admin", "admin")) else "pm"
-                render_pm_approvals(user["login_id"], approver_mode)
-            idx += 1
-        if perms.get("can_approve_timesheets") or perms.get("can_approve_projects") or user["role"] in ("super_admin", "admin"):
-            with rendered_tabs[idx]:
-                render_external_timesheet_importer()
+        ts_tabs.append("💳 Project Expenses")
+
+    rendered_tabs = st.tabs(ts_tabs)
+    idx = 0
+    if user.get("timesheet_enabled", True):
+        with rendered_tabs[idx]:
+            render_employee_timesheet(user["login_id"], user["display_name"])
+        idx += 1
+    if perms.get("can_approve_timesheets"):
+        with rendered_tabs[idx]:
+            approver_mode = "admin" if (perms.get("can_approve_projects") or user["role"] in ("super_admin", "admin")) else "pm"
+            render_pm_approvals(user["login_id"], approver_mode)
+        idx += 1
+    if can_comp:
+        with rendered_tabs[idx]:
+            render_external_timesheet_importer()
+        idx += 1
+        with rendered_tabs[idx]:
+            render_governance_ops(user, effective_tenant_id, company_nm)
+    else:
+        with rendered_tabs[idx]:
+            render_governance_ops(user, effective_tenant_id, company_nm)
 
 elif selected_module == "reports":
     if user["role"] == "client":
         render_client_portal_reports(user["client_name"])
-
     else:
         t_ts_rep, t_client_bi = st.tabs(["📊 Timesheet & Utilization Reports", "📈 Client BI Previewer"])
         with t_ts_rep:
@@ -490,10 +499,20 @@ elif selected_module == "reports":
                 st.info("Configure client Looker URLs in Secrets or Team Directory.")
 
 elif selected_module == "admin":
-    render_admin_rbac(sb, user, effective_tenant_id, perms)
+    company_nm = tenant_rec["company_name"] if tenant_rec else "LogicLedger Systems"
+    t_rbac, t_gov_admin = st.tabs(["🔐 Organizations, Roles & Permissions", "🛡️ Period Lock & Org Settings"])
+    with t_rbac:
+        render_admin_rbac(sb, user, effective_tenant_id, perms)
+    with t_gov_admin:
+        render_governance_ops(user, effective_tenant_id, company_nm)
 
 elif selected_module == "billing":
-    render_billing_revrec(user["login_id"])
+    company_nm = tenant_rec["company_name"] if tenant_rec else "LogicLedger Systems"
+    t_bill, t_exp_bill = st.tabs(["🧾 Billing, Invoicing & RevRec", "💳 Expense Approvals & Audit"])
+    with t_bill:
+        render_billing_revrec(user["login_id"])
+    with t_exp_bill:
+        render_governance_ops(user, effective_tenant_id, company_nm)
 
 elif selected_module == "hr":
     st.info(f"**{MODULE_REGISTRY['hr']['label']}** — {MODULE_REGISTRY['hr']['description']}. Coming up next!")
