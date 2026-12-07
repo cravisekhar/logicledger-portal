@@ -1,0 +1,339 @@
+from datetime import date, datetime, timedelta
+import pandas as pd
+import streamlit as st
+from shared.db import get_supabase_client
+from shared.mailer import send_timesheet_reminder
+
+
+def is_date_in_locked_period(sb, tenant_id: str, check_date) -> tuple[bool, str]:
+    """Returns (True, 'YYYY-MM') if check_date falls in a locked accounting month."""
+    if not check_date or not tenant_id:
+        return False, ""
+    if isinstance(check_date, str):
+        period_str = check_date[:7]
+    else:
+        period_str = check_date.strftime("%Y-%m")
+    try:
+        res = (
+            sb.table("ll_locked_periods")
+            .select("period_month, is_locked")
+            .eq("tenant_id", tenant_id)
+            .eq("period_month", period_str)
+            .eq("is_locked", True)
+            .execute()
+        )
+        if res.data:
+            return True, period_str
+    except Exception:
+        pass
+    return False, period_str
+
+
+def _render_compliance_tab(sb, tenant_id: str, company_name: str):
+    st.subheader("Missing Timesheet Compliance & SMTP Reminders")
+    today = date.today()
+    default_monday = today - timedelta(days=today.weekday())
+    sel_date = st.date_input("Select Week (Any date in target week)", value=default_monday, key="comp_week_dt")
+    week_monday = sel_date - timedelta(days=sel_date.weekday())
+    week_str = week_monday.isoformat()
+    st.caption(f"Auditing Week Starting: **{week_str}** (Mon–Sun)")
+
+    users_res = (
+        sb.table("ll_users")
+        .select("login_id, full_name, email, role, timesheet_enabled, is_active")
+        .eq("tenant_id", tenant_id)
+        .eq("is_active", True)
+        .eq("timesheet_enabled", True)
+        .execute()
+    )
+    staff = users_res.data or []
+    if not staff:
+        st.info("No active timesheet-enabled users found for this organization.")
+        return
+
+    ts_res = (
+        sb.table("ll_timesheets")
+        .select("employee_login_id, status, submitted_at")
+        .eq("tenant_id", tenant_id)
+        .eq("week_start_date", week_str)
+        .execute()
+    )
+    ts_map = {r["employee_login_id"]: r for r in (ts_res.data or [])}
+
+    rows = []
+    defaulters = []
+    for u in staff:
+        lid = u["login_id"]
+        rec = ts_map.get(lid)
+        status = rec["status"] if rec else "Missing"
+        is_compliant = status in ("Submitted", "Approved", "Partially Approved")
+        row = {
+            "Login ID": lid,
+            "Employee": u.get("full_name") or lid,
+            "Email": u.get("email") or "",
+            "Role": u.get("role") or "",
+            "Timesheet Status": status,
+            "Submitted At": (rec.get("submitted_at") or "")[:16].replace("T", " ") if rec else "—",
+        }
+        rows.append(row)
+        if not is_compliant:
+            defaulters.append(row)
+
+    c1, c2, c3 = st.columns(3)
+    c1.metric("Active Staff Tracked", len(staff))
+    c2.metric("Compliant (Submitted/Approved)", len(staff) - len(defaulters))
+    c3.metric("Pending / Missing", len(defaulters))
+
+    st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+
+    if defaulters:
+        st.markdown("#### Send Compliance Reminders")
+        if st.button(f"Send Bulk Reminder to All {len(defaulters)} Pending Staff", type="primary", key="bulk_rem_btn"):
+            sent_cnt, err_list = 0, []
+            for d in defaulters:
+                if not d["Email"]:
+                    err_list.append(f"{d['Employee']} (no email)")
+                    continue
+                ok, msg = send_timesheet_reminder(d["Email"], d["Employee"], week_str, company_name)
+                if ok:
+                    sent_cnt += 1
+                else:
+                    err_list.append(f"{d['Employee']}: {msg}")
+            st.success(f"Sent {sent_cnt} reminder email(s) for week {week_str}.")
+            if err_list:
+                st.warning("Issues: " + "; ".join(err_list))
+
+        for d in defaulters:
+            col_a, col_b, col_c = st.columns([3, 2, 2])
+            col_a.write(f"**{d['Employee']}** (`{d['Email'] or 'No Email'}`)")
+            col_b.write(f"Status: `{d['Timesheet Status']}`")
+            if col_c.button("Remind Now", key=f"rem_{week_str}_{d['Login ID']}", disabled=not bool(d["Email"])):
+                ok, msg = send_timesheet_reminder(d["Email"], d["Employee"], week_str, company_name)
+                if ok:
+                    st.toast(f"Reminder emailed to {d['Employee']}")
+                else:
+                    st.error(f"Failed: {msg}")
+def _render_period_lock_tab(sb, tenant_id: str, current_user: dict):
+    st.subheader("Month-End Accounting Period Lock")
+    st.caption("Locking a month prevents timesheet submissions/edits, expense entries, and backdated invoices in that period.")
+
+    role = current_user.get("role", "")
+    actor = current_user.get("login_id", "system")
+
+    # Generate last 12 months + next 2 months options
+    today = date.today()
+    months = []
+    y, m = today.year, today.month
+    for offset in range(-12, 3):
+        mm = m + offset
+        yy = y + (mm - 1) // 12
+        mm = ((mm - 1) % 12) + 1
+        months.append(f"{yy:04d}-{mm:02d}")
+    months = sorted(set(months), reverse=True)
+
+    col1, col2 = st.columns([2, 1])
+    target_month = col1.selectbox("Select Accounting Period (YYYY-MM)", months, index=2, key="lock_period_sel")
+    if col2.button("Lock Accounting Period", type="primary", key="do_lock_period"):
+        try:
+            existing = (
+                sb.table("ll_locked_periods")
+                .select("lock_id")
+                .eq("tenant_id", tenant_id)
+                .eq("period_month", target_month)
+                .execute()
+            )
+            payload = {
+                "tenant_id": tenant_id,
+                "period_month": target_month,
+                "is_locked": True,
+                "locked_by": actor,
+                "locked_at": datetime.utcnow().isoformat(),
+            }
+            if existing.data:
+                sb.table("ll_locked_periods").update(payload).eq("lock_id", existing.data[0]["lock_id"]).execute()
+            else:
+                sb.table("ll_locked_periods").insert(payload).execute()
+            st.success(f"Accounting period **{target_month}** is now LOCKED.")
+            st.rerun()
+        except Exception as exc:
+            st.error(f"Could not lock period: {exc}")
+
+    res = (
+        sb.table("ll_locked_periods")
+        .select("*")
+        .eq("tenant_id", tenant_id)
+        .order("period_month", desc=True)
+        .execute()
+    )
+    records = res.data or []
+    if not records:
+        st.info("No accounting periods have been locked yet.")
+        return
+
+    df = pd.DataFrame(records)[
+        ["period_month", "is_locked", "locked_by", "locked_at", "unlocked_by", "unlock_reason", "unlocked_at"]
+    ]
+    st.dataframe(df, use_container_width=True, hide_index=True)
+
+    locked_only = [r["period_month"] for r in records if r.get("is_locked")]
+    if locked_only:
+        st.markdown("#### Super Admin Audit Unlock")
+        if role != "super_admin":
+            st.warning("Only a **Super Admin** can unlock a closed accounting period for audit adjustments.")
+        else:
+            with st.form("audit_unlock_form"):
+                u_month = st.selectbox("Locked Period to Reopen", locked_only)
+                u_reason = st.text_input("Mandatory Audit Unlock Reason (e.g., Statutory audit adjustment #42)")
+                if st.form_submit_button("Unlock Period with Audit Log"):
+                    if len(u_reason.strip()) < 5:
+                        st.error("Please enter a clear audit justification (minimum 5 characters).")
+                    else:
+                        sb.table("ll_locked_periods").update(
+                            {
+                                "is_locked": False,
+                                "unlock_reason": u_reason.strip(),
+                                "unlocked_by": actor,
+                                "unlocked_at": datetime.utcnow().isoformat(),
+                            }
+                        ).eq("tenant_id", tenant_id).eq("period_month", u_month).execute()
+                        st.success(f"Period **{u_month}** unlocked and logged under `{actor}`.")
+                        st.rerun()
+def _render_expenses_tab(sb, tenant_id: str, current_user: dict):
+    st.subheader("Project Expense Reimbursements")
+    login_id = current_user.get("login_id", "")
+    role = current_user.get("role", "")
+    is_approver = role in ("super_admin", "admin", "pm")
+
+    proj_res = (
+        sb.table("ll_projects")
+        .select("project_id, project_code, project_name, client_name, currency, status")
+        .eq("tenant_id", tenant_id)
+        .in_("status", ["Active", "Approved"])
+        .execute()
+    )
+    projects = proj_res.data or []
+    proj_map = {p["project_id"]: p for p in projects}
+
+    with st.expander("Submit New Expense Claim", expanded=not is_approver):
+        if not projects:
+            st.info("No active projects available to charge expenses against.")
+        else:
+            with st.form("submit_expense_form", clear_on_submit=True):
+                p_opts = {f"{p['project_code']} — {p['project_name']} ({p['client_name']})": p["project_id"] for p in projects}
+                sel_p_label = st.selectbox("Project", list(p_opts.keys()))
+                c1, c2, c3 = st.columns(3)
+                exp_date = c1.date_input("Expense Date", value=date.today())
+                cat = c2.selectbox("Category", ["Travel", "Lodging", "Meals", "Software/Cloud", "Client Entertainment", "Other"])
+                curr = c3.selectbox("Currency", ["INR", "USD", "EUR", "GBP", "AED"])
+                c4, c5 = st.columns([2, 1])
+                amt = c4.number_input("Amount", min_value=1.0, step=100.0, format="%.2f")
+                billable = c5.checkbox("Billable to Client (Pass-Through)", value=True)
+                desc = st.text_input("Business Purpose / Merchant Details")
+                receipt = st.file_uploader("Upload Receipt (PDF/JPG/PNG)", type=["pdf", "png", "jpg", "jpeg"])
+
+                if st.form_submit_button("Submit Expense Claim", type="primary"):
+                    locked, p_m = is_date_in_locked_period(sb, tenant_id, exp_date)
+                    if locked:
+                        st.error(f"Cannot submit expense for locked accounting period **{p_m}**.")
+                    elif not desc.strip():
+                        st.error("Please provide a brief description of the expense.")
+                    else:
+                        receipt_path = None
+                        if receipt is not None:
+                            safe_name = f"{tenant_id}/expenses/{login_id}_{int(datetime.utcnow().timestamp())}_{receipt.name}"
+                            sb.storage.from_("contracts").upload(safe_name, receipt.getvalue(), {"content-type": receipt.type})
+                            receipt_path = safe_name
+                        sb.table("ll_expenses").insert(
+                            {
+                                "tenant_id": tenant_id,
+                                "project_id": p_opts[sel_p_label],
+                                "employee_login_id": login_id,
+                                "expense_date": exp_date.isoformat(),
+                                "category": cat,
+                                "description": desc.strip(),
+                                "currency": curr,
+                                "amount": float(amt),
+                                "is_billable": billable,
+                                "receipt_file_path": receipt_path,
+                                "status": "Submitted",
+                            }
+                        ).execute()
+                        st.success("Expense claim submitted for approval.")
+                        st.rerun()
+
+    q = sb.table("ll_expenses").select("*").eq("tenant_id", tenant_id).order("expense_date", desc=True)
+    if not is_approver:
+        q = q.eq("employee_login_id", login_id)
+    expenses = q.execute().data or []
+
+    if not expenses:
+        st.info("No expense claims recorded yet.")
+        return
+
+    rows = []
+    for e in expenses:
+        p = proj_map.get(e["project_id"], {})
+        rows.append(
+            {
+                "ID": e["expense_id"],
+                "Date": e["expense_date"],
+                "Employee": e["employee_login_id"],
+                "Project": p.get("project_code", str(e["project_id"])),
+                "Category": e["category"],
+                "Description": e["description"],
+                "Amount": f"{e['currency']} {float(e['amount']):,.2f}",
+                "Billable": "Yes" if e["is_billable"] else "No",
+                "Status": e["status"],
+                "Invoice ID": e.get("invoice_id") or "—",
+            }
+        )
+    st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+
+    if is_approver:
+        pending = [e for e in expenses if e["status"] == "Submitted"]
+        if pending:
+            st.markdown("#### Expense Approval Queue")
+            for e in pending:
+                p = proj_map.get(e["project_id"], {})
+                with st.container(border=True):
+                    st.write(
+                        f"**#{e['expense_id']}** | `{e['employee_login_id']}` | **{p.get('project_code', '')}** | "
+                        f"{e['expense_date']} | **{e['currency']} {float(e['amount']):,.2f}** "
+                        f"({'Billable' if e['is_billable'] else 'Internal'}) — _{e['description']}_"
+                    )
+                    if e.get("receipt_file_path"):
+                        signed = sb.storage.from_("contracts").create_signed_url(e["receipt_file_path"], 3600)
+                        url = signed.get("signedURL") if isinstance(signed, dict) else None
+                        if url:
+                            st.markdown(f"[View Uploaded Receipt]({url})")
+                    c_rem, c_app, c_rej = st.columns([3, 1, 1])
+                    rem = c_rem.text_input("Remarks", key=f"exp_rem_{e['expense_id']}", label_visibility="collapsed", placeholder="Optional remarks")
+                    if c_app.button("Approve", key=f"exp_app_{e['expense_id']}", type="primary"):
+                        sb.table("ll_expenses").update(
+                            {"status": "Approved", "admin_remarks": rem, "reviewed_by": login_id, "reviewed_at": datetime.utcnow().isoformat()}
+                        ).eq("expense_id", e["expense_id"]).execute()
+                        st.rerun()
+                    if c_rej.button("Reject", key=f"exp_rej_{e['expense_id']}"):
+                        sb.table("ll_expenses").update(
+                            {"status": "Rejected", "admin_remarks": rem, "reviewed_by": login_id, "reviewed_at": datetime.utcnow().isoformat()}
+                        ).eq("expense_id", e["expense_id"]).execute()
+                        st.rerun()
+
+
+def render_governance_ops(current_user: dict, tenant_id: str, company_name: str = "LogicLedger Systems"):
+    """Main entry point for Phase 3 Governance & Ops module."""
+    sb = get_supabase_client()
+    role = current_user.get("role", "")
+    if role in ("super_admin", "admin", "pm"):
+        t1, t2, t3 = st.tabs(["Timesheet Compliance & Reminders", "Month-End Period Lock", "Project Expenses"])
+        with t1:
+            _render_compliance_tab(sb, tenant_id, company_name)
+        with t2:
+            if role in ("super_admin", "admin"):
+                _render_period_lock_tab(sb, tenant_id, current_user)
+            else:
+                st.info("Period Lock controls are restricted to Organization Admins and Super Admins.")
+        with t3:
+            _render_expenses_tab(sb, tenant_id, current_user)
+    else:
+        _render_expenses_tab(sb, tenant_id, current_user)
