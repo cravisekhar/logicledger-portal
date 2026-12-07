@@ -240,7 +240,8 @@ def _render_period_lock_tab(sb, tenant_id: str, current_user: dict):
     ]
     st.dataframe(df, use_container_width=True, hide_index=True)
 
-    locked_only = [r["period_month"] for r in combined_records if r.get("is_locked")]
+    past_months = [m_str for m_str in months if m_str < today.strftime("%Y-%m")]
+    locked_only = sorted(set([r["period_month"] for r in combined_records if r.get("is_locked")] + past_months), reverse=True)
 
     if locked_only:
         st.markdown("#### Super Admin Audit Unlock")
