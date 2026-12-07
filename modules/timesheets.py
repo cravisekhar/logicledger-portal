@@ -66,7 +66,7 @@ def render_employee_timesheet(employee_login_id: str, employee_name: str):
 
     wk_res = sb.table("ll_timesheets").select("*").eq("employee_login_id", employee_login_id).eq("week_start_date", str(week_start)).execute().data
     wk = wk_res[0] if wk_res else sb.table("ll_timesheets").insert({
-        "employee_login_id": employee_login_id, "week_start_date": str(week_start), "status": "Draft"
+        "tenant_id": tenant_id, "employee_login_id": employee_login_id, "week_start_date": str(week_start), "status": "Draft"
     }).execute().data[0]
 
     allocs = sb.table("ll_allocations").select("*, ll_projects(*)").eq("employee_login_id", employee_login_id).execute().data or []
@@ -151,6 +151,13 @@ def render_employee_timesheet(employee_login_id: str, employee_name: str):
     for m in row_meta:
         if m["line_status"] == "Rejected" and m["remarks"]:
             st.error(f"**Returned by PM:** {m['remarks']}")
+
+    sub_cnt = sum(1 for m in row_meta if m["line_status"] == "Submitted")
+    app_cnt = sum(1 for m in row_meta if m["line_status"] == "Approved")
+    if sub_cnt > 0:
+        st.success(f"📤 **{sub_cnt} row(s) Submitted for PM Approval.** Submitted rows are read-only until reviewed.")
+    if app_cnt > 0:
+        st.info(f"✅ **{app_cnt} row(s) Approved & Locked** by Project Manager.")
 
     df_grid = pd.DataFrame(grid_rows)
     df_grid["Total"] = df_grid[day_labels].fillna(0.0).sum(axis=1)
