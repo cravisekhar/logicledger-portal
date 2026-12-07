@@ -377,7 +377,7 @@ def render_timesheet_reports():
     st.download_button("Download Filtered Timesheet Report (.csv)", data=view.to_csv(index=False).encode("utf-8"),
                        file_name=f"LogicLedger_Timesheet_Report_{date.today()}.csv", mime="text/csv", type="primary")
 
-    def render_external_timesheet_importer():
+def render_external_timesheet_importer():
     from shared.excel_io import render_excel_io_bar
 
     sb = get_supabase()
