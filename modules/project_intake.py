@@ -50,7 +50,7 @@ def render_pm_project_request(pm_login_id: str):
         export_df=df_my, file_prefix="PM_Projects", on_import_callback=import_pm_projects
     )
 
-        ai_prefill = st.session_state.get("ai_sow_prefill") or {}
+ai_prefill = st.session_state.get("ai_sow_prefill") or {}
     with st.expander("✨ AI SOW Auto-Fill (Upload SOW PDF to Pre-Fill Form)", expanded=False):
         ai_pdf = st.file_uploader("Drop SOW PDF for Gemini AI Extraction", type=["pdf"], key="ai_sow_uploader")
         if ai_pdf is not None and st.button("✨ Extract Terms with Gemini AI", type="secondary"):
