@@ -243,8 +243,10 @@ def render_pm_approvals(reviewer_login_id: str, user_role: str):
         tot = sum(float(e.get(d) or 0.0) for d in DB_DAY_COLS)
         if tot <= 0:
             continue
-        if user_role != "admin" and str(p.get("pm_login_id") or "").lower() != reviewer_login_id.lower():
-            continue
+        proj_pm = str(p.get("pm_login_id") or "").strip().lower()
+        if user_role != "admin" and not p.get("is_global") and proj_pm and proj_pm != reviewer_login_id.strip().lower():
+          continue
+
         key = (wk.get("week_id"), p.get("project_id"))
         grouped.setdefault(key, {"wk": wk, "proj": p, "items": []})["items"].append((e, tot))
 
