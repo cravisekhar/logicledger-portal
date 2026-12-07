@@ -21,6 +21,9 @@ from modules.sow_governance import render_sow_governance
 from modules.timesheets import render_employee_timesheet, render_pm_approvals, render_timesheet_reports, render_external_timesheet_importer
 from modules.governance_ops import render_governance_ops
 from modules.resource_allocations import render_resource_allocations, render_allocation_and_bench_reports
+from shared.custom_fields import render_custom_field_builder
+from modules.hr_leave import render_hr_module, render_hr_reports_only
+from modules.enterprise_ops_p4 import render_capacity_heatmap, render_subcontractor_ledger, render_audit_log_viewer
 
 
 
@@ -294,6 +297,17 @@ if st.session_state.auth_user is None:
                         st.rerun()
                     else:
                         st.error("Invalid Login ID or Password. Please try again.")
+                        st.divider()
+                        st.caption("Evaluating LogicLedger? Launch an instant sandbox session:")
+                        if st.button("🚀 Launch 1-Click Enterprise Demo (Admin Sandbox)", use_container_width=True, key="demo_login_btn"):
+                            st.session_state.logged_out = False
+                            st.session_state.auth_user = {
+                                "role": "admin", "login_id": "demo.admin@logicledgersystems.com",
+                                "display_name": "Demo Controller (Sandbox)", "tenant_id": "TENANT-DEFAULT",
+                                "timesheet_enabled": True, "must_reset": False,
+                            }
+                            st.rerun()
+
 
         with tab_forgot:
             st.caption("Enter your Login ID to receive a 6-digit password reset code on your registered email.")
@@ -384,10 +398,11 @@ with st.sidebar:
     # Build dynamic sub-menu items per sidebar module
     can_app_proj = bool(perms.get("can_approve_projects")) or user["role"] in ("super_admin", "admin")
     can_comp = bool(perms.get("can_approve_timesheets") or perms.get("can_approve_projects") or user["role"] in ("super_admin", "admin"))
+    can_hr_rep = bool(perms.get("can_view_hr_reports")) or user["role"] == "super_admin"
     sub_menus = {
         "projects": (
-            ["📝 Project Intake", "✅ SOW Ledger", "👥 Resource Allocations", "🛡️ CRs, POs & Rates"]
-            if can_app_proj else ["📝 Project Intake", "👥 Resource Allocations", "🛡️ CRs & PO Health"]
+            ["📝 Project Intake", "✅ SOW Ledger", "👥 Resource Allocations", "🤝 C2C Subcontractors", "🛡️ CRs, POs & Rates"]
+            if can_app_proj else ["📝 Project Intake", "👥 Resource Allocations", "🤝 C2C Subcontractors", "🛡️ CRs & PO Health"]
         ),
         "resources": (
             ["👥 Team Directory", "🧑‍💻 Tasks & Assignments"]
@@ -400,10 +415,13 @@ with st.sidebar:
         ),
         "reports": (
             ["📄 Client Reports"] if user["role"] == "client"
-            else ["📊 Utilization Reports", "👥 Allocations & Bench", "📈 Client BI"]
+            else (
+                ["📊 Utilization Reports", "👥 Allocations & Bench", "🔥 Capacity Heatmap", "📈 Client BI"]
+                + (["🏖️ HR & Leave Reports"] if can_hr_rep else [])
+            )
         ),
         "billing": ["🧾 Invoicing & RevRec", "💳 Expense Approvals"],
-        "admin": ["🔐 Orgs & Roles", "🛡️ Period Lock & Settings"],
+        "admin": ["🔐 Orgs & Roles", "🛡️ Period Lock & Settings", "🧩 Custom Fields", "📜 Audit Trail"],
     }
 
     st.divider()
@@ -504,6 +522,8 @@ elif selected_module == "projects":
         render_admin_project_approvals(user["login_id"])
     elif active_sub == "👥 Resource Allocations":
         render_resource_allocations(user["login_id"], effective_tenant_id, can_alloc, can_master)
+    elif active_sub == "🤝 C2C Subcontractors":
+        render_subcontractor_ledger(user["login_id"], effective_tenant_id, can_app_proj)
     else:
         render_sow_governance(user["login_id"], can_app_proj)
 
@@ -528,12 +548,16 @@ elif selected_module == "timesheets":
 elif selected_module == "reports":
     if user["role"] == "client":
         render_client_portal_reports(user["client_name"])
-    elif not (perms.get("can_view_reports") or user["role"] in ("super_admin", "admin")):
+    elif not (perms.get("can_view_reports") or user["role"] in ("super_admin", "admin") or can_hr_rep):
         st.warning("🔒 You do not have permission (`can_view_reports`) to view Reports. Ask your Admin to enable it in **Admin -> Roles & Permissions**.")
     elif active_sub == "📊 Utilization Reports":
         render_timesheet_reports()
     elif active_sub == "👥 Allocations & Bench":
         render_allocation_and_bench_reports(effective_tenant_id)
+    elif active_sub == "🔥 Capacity Heatmap":
+        render_capacity_heatmap(effective_tenant_id)
+    elif active_sub == "🏖️ HR & Leave Reports":
+        render_hr_reports_only(effective_tenant_id)
     else:
         client_map = {u["client_name"]: u for _, u in USERS_CFG.items()}
         if client_map:
@@ -545,6 +569,10 @@ elif selected_module == "reports":
 elif selected_module == "admin":
     if active_sub == "🔐 Orgs & Roles":
         render_admin_rbac(sb, user, effective_tenant_id, perms)
+    elif active_sub == "🧩 Custom Fields":
+        render_custom_field_builder(effective_tenant_id, user["login_id"], user["role"] in ("super_admin", "admin"))
+    elif active_sub == "📜 Audit Trail":
+        render_audit_log_viewer(effective_tenant_id)
     else:
         render_governance_ops(user, effective_tenant_id, company_nm)
 
@@ -555,4 +583,4 @@ elif selected_module == "billing":
         render_governance_ops(user, effective_tenant_id, company_nm)
 
 elif selected_module == "hr":
-    st.info(f"**{MODULE_REGISTRY['hr']['label']}** — {MODULE_REGISTRY['hr']['description']}. Coming up next!")
+    render_hr_module(user, effective_tenant_id, perms)
