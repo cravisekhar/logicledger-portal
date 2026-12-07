@@ -110,6 +110,7 @@ def _render_change_requests(sb, tenant_id: str, actor_id: str, can_approve: bool
         } for c in crs]), use_container_width=True, hide_index=True)
 def _render_po_and_burn_monitor(sb, tenant_id: str, can_approve: bool):
     st.subheader("🚨 Client PO Ceilings & 80% Burn-Rate Alerts")
+    actor_id = st.session_state.get("user", {}).get("login_id", "system")
     projects = [p for p in (sb.table("ll_projects").select("*").eq("is_global", False).eq("status", "Active").execute().data or [])
                 if (p.get("tenant_id") or "TENANT-DEFAULT") == tenant_id]
     entries = sb.table("ll_timesheet_entries").select("project_id, mon_hrs, tue_hrs, wed_hrs, thu_hrs, fri_hrs, sat_hrs, sun_hrs, ll_tasks(is_billable)").eq("line_status", "Approved").execute().data or []
@@ -128,6 +129,7 @@ def _render_po_and_burn_monitor(sb, tenant_id: str, can_approve: bool):
         cap = float(p.get("cap_hours") or 0)
         burn_pct = round((burned_hrs / cap * 100), 1) if cap > 0 else 0.0
         po_exp = str(p.get("po_expiry_date") or "")[:10]
+        po_val = float(p.get("client_po_value") or 0.0)
         days_left = (date.fromisoformat(po_exp) - date.today()).days if po_exp else None
 
         alert = "🟢 Healthy"
@@ -141,27 +143,75 @@ def _render_po_and_burn_monitor(sb, tenant_id: str, can_approve: bool):
         health_rows.append({
             "Project": f"{p['project_code']} — {p['project_name']}", "Client": p["client_name"],
             "PO Number": p.get("client_po_number") or "Missing PO",
+            "PO Value": f"{p.get('currency', 'INR')} {po_val:,.2f}" if po_val > 0 else "—",
             "PO Expiry": po_exp or "-", "Cap Hrs": cap, "Burned Hrs": round(burned_hrs, 1),
             "Burn %": f"{burn_pct:.1f}%", "Health Alert": alert
         })
 
     st.dataframe(pd.DataFrame(health_rows), use_container_width=True, hide_index=True)
 
-    if can_approve:
-        with st.expander("✏️ Assign / Update Client PO Number & Expiry", expanded=False):
-            with st.form("update_po_form"):
-                p_map = {f"{p['project_code']} — {p['client_name']}": p for p in projects}
-                sel_p = p_map[st.selectbox("Select Project", list(p_map.keys()))]
-                c1, c2 = st.columns(2)
-                po_num = c1.text_input("Client PO Number", value=str(sel_p.get("client_po_number") or ""))
-                def_exp = date.fromisoformat(str(sel_p["po_expiry_date"])[:10]) if sel_p.get("po_expiry_date") else date.fromisoformat(str(sel_p["end_date"])[:10])
-                po_exp = c2.date_input("PO Expiry Date", value=def_exp)
-                if st.form_submit_button("Save PO Details", type="primary"):
+    # Admin Checker Queue for PM-submitted PO updates
+    pending_pos = [p for p in projects if p.get("pending_po_payload")]
+    if can_approve and pending_pos:
+        st.markdown("#### ⏳ Pending Client PO Approvals (Maker-Checker)")
+        for p in pending_pos:
+            req = p["pending_po_payload"]
+            with st.container(border=True):
+                st.write(
+                    f"**{p['project_code']} — {p['project_name']} ({p['client_name']})** | "
+                    f"Proposed PO: **`{req.get('po_number')}`** | Value: **{p.get('currency', 'INR')} {float(req.get('po_value', 0)):,.2f}** | "
+                    f"Expiry: **{req.get('po_expiry')}** (Submitted by `{req.get('requested_by')}`)"
+                )
+                c_a, c_r = st.columns(2)
+                if c_a.button("✅ Approve Client PO", key=f"app_po_{p['project_id']}", type="primary"):
                     sb.table("ll_projects").update({
-                        "client_po_number": po_num.strip(), "po_expiry_date": str(po_exp)
-                    }).eq("project_id", sel_p["project_id"]).execute()
-                    st.success("Client PO details updated!")
+                        "client_po_number": req.get("po_number"),
+                        "client_po_value": float(req.get("po_value") or 0.0),
+                        "po_expiry_date": req.get("po_expiry"),
+                        "pending_po_payload": None,
+                    }).eq("project_id", p["project_id"]).execute()
+                    st.success("Client PO approved & activated!")
                     st.rerun()
+                if c_r.button("❌ Reject PO Request", key=f"rej_po_{p['project_id']}"):
+                    sb.table("ll_projects").update({"pending_po_payload": None}).eq("project_id", p["project_id"]).execute()
+                    st.warning("Client PO request rejected.")
+                    st.rerun()
+
+    with st.expander("✏️ Assign / Submit Client PO Number, Value & Expiry", expanded=False):
+        with st.form("update_po_form"):
+            p_map = {f"{p['project_code']} — {p['project_name']} ({p['client_name']})": p for p in projects}
+            sel_p = p_map[st.selectbox("Select Project *", list(p_map.keys()))]
+            c1, c2, c3 = st.columns(3)
+            po_num = c1.text_input("Client PO Number *", value=str(sel_p.get("client_po_number") or ""))
+            po_val = c2.number_input(f"PO Value ({sel_p.get('currency', 'INR')})", min_value=0.0, value=float(sel_p.get("client_po_value") or sel_p.get("contract_value") or 0.0), step=5000.0)
+            def_exp = date.fromisoformat(str(sel_p["po_expiry_date"])[:10]) if sel_p.get("po_expiry_date") else date.fromisoformat(str(sel_p["end_date"])[:10])
+            po_exp = c3.date_input("PO Expiry Date *", value=def_exp)
+            btn_lbl = "Save & Activate PO Details" if can_approve else "Submit PO for Admin Approval"
+            if st.form_submit_button(btn_lbl, type="primary"):
+                if not po_num.strip():
+                    st.error("Client PO Number is required.")
+                elif can_approve:
+                    sb.table("ll_projects").update({
+                        "client_po_number": po_num.strip(),
+                        "client_po_value": float(po_val),
+                        "po_expiry_date": str(po_exp),
+                        "pending_po_payload": None,
+                    }).eq("project_id", sel_p["project_id"]).execute()
+                    st.success("Client PO details saved & activated!")
+                    st.rerun()
+                else:
+                    sb.table("ll_projects").update({
+                        "pending_po_payload": {
+                            "po_number": po_num.strip(),
+                            "po_value": float(po_val),
+                            "po_expiry": str(po_exp),
+                            "requested_by": actor_id,
+                        }
+                    }).eq("project_id", sel_p["project_id"]).execute()
+                    st.success("Client PO submitted for Admin approval!")
+                    st.rerun()
+
+
 def _render_rate_card_history(sb, tenant_id: str, actor_id: str, can_approve: bool):
     st.subheader("📈 Effective-Dated Consultant Rate Revisions")
     st.caption("Revise bill or cost rates from a specific effective date without overwriting historical rate periods.")
