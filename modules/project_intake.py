@@ -3,6 +3,8 @@ import pandas as pd
 from datetime import datetime, timezone, date
 from shared.db import get_supabase, upload_contract_pdf, get_contract_download_url
 from shared.excel_io import render_excel_io_bar
+from core.ai_ingestor import extract_sow_terms_from_pdf
+
 
 
 def render_pm_project_request(pm_login_id: str):
@@ -48,28 +50,53 @@ def render_pm_project_request(pm_login_id: str):
         export_df=df_my, file_prefix="PM_Projects", on_import_callback=import_pm_projects
     )
 
+        ai_prefill = st.session_state.get("ai_sow_prefill") or {}
+    with st.expander("✨ AI SOW Auto-Fill (Upload SOW PDF to Pre-Fill Form)", expanded=False):
+        ai_pdf = st.file_uploader("Drop SOW PDF for Gemini AI Extraction", type=["pdf"], key="ai_sow_uploader")
+        if ai_pdf is not None and st.button("✨ Extract Terms with Gemini AI", type="secondary"):
+            with st.spinner("Reading SOW contract terms with Gemini AI..."):
+                try:
+                    st.session_state["ai_sow_prefill"] = extract_sow_terms_from_pdf(ai_pdf.getvalue(), ai_pdf.name)
+                    st.success("Terms extracted! Review the pre-filled fields below and attach your signed file to submit.")
+                    st.rerun()
+                except Exception as e:
+                    st.error(f"AI extraction failed: {e}")
+
+    
     with st.form("pm_project_request_form", clear_on_submit=True):
         c1, c2, c3 = st.columns(3)
         with c1:
-            client_name = st.text_input("Customer / Client Name *", placeholder="e.g., Apex Digital")
-            project_name = st.text_input("Project Name *", placeholder="e.g., Cloud ERP Migration")
+            client_name = st.text_input("Customer / Client Name *", value=ai_prefill.get("client_name", ""), placeholder="e.g., Apex Digital")
+            project_name = st.text_input("Project Name *", value=ai_prefill.get("project_name", ""), placeholder="e.g., Cloud ERP Migration")
         with c2:
-            project_code = st.text_input("Project / SOW Code *", placeholder="e.g., SOW-2026-01")
-            billing_model = st.selectbox("Billing Model *", ["T&M", "Monthly Retainer", "Fixed Milestone"])
+            project_code = st.text_input("Project / SOW Code *", value=ai_prefill.get("project_code", ""), placeholder="e.g., SOW-2026-01")
+            b_models = ["T&M", "Monthly Retainer", "Fixed Milestone"]
+            ai_bm = ai_prefill.get("billing_model", "T&M")
+            billing_model = st.selectbox("Billing Model *", b_models, index=b_models.index(ai_bm) if ai_bm in b_models else 0)
         with c3:
-            currency = st.selectbox("Currency *", ["INR", "USD", "GBP", "EUR", "AED"])
-            contract_value = st.number_input("Total Contract Value *", min_value=0.0, step=1000.0)
+            currs = ["INR", "USD", "GBP", "EUR", "AED"]
+            ai_cur = ai_prefill.get("currency", "INR")
+            currency = st.selectbox("Currency *", currs, index=currs.index(ai_cur) if ai_cur in currs else 0)
+            contract_value = st.number_input("Total Contract Value *", min_value=0.0, value=float(ai_prefill.get("contract_value") or 0.0), step=1000.0)
 
         d1, d2, d3 = st.columns(3)
         with d1:
-            start_date = st.date_input("Start Date *", value=date.today())
+            try:
+                def_sd = date.fromisoformat(str(ai_prefill.get("start_date"))[:10]) if ai_prefill.get("start_date") else date.today()
+            except Exception:
+                def_sd = date.today()
+            start_date = st.date_input("Start Date *", value=def_sd)
         with d2:
-            end_date = st.date_input("End Date *", value=date.today())
+            try:
+                def_ed = date.fromisoformat(str(ai_prefill.get("end_date"))[:10]) if ai_prefill.get("end_date") else date.today()
+            except Exception:
+                def_ed = date.today()
+            end_date = st.date_input("End Date *", value=def_ed)
         with d3:
-            cap_hours = st.number_input("Contracted / Monthly Cap Hours *", min_value=0.0, step=10.0)
+            cap_hours = st.number_input("Contracted / Monthly Cap Hours *", min_value=0.0, value=float(ai_prefill.get("cap_hours") or 0.0), step=10.0)
 
         contract_file = st.file_uploader("Upload Signed Contract / SOW (PDF or DOCX) *", type=["pdf", "docx"])
-        pm_notes = st.text_area("Scope Summary & Key Deliverables", placeholder="Briefly list milestones, exclusions, or special billing terms...")
+        pm_notes = st.text_area("Scope Summary & Key Deliverables", value=ai_prefill.get("pm_notes", ""), placeholder="Briefly list milestones, exclusions, or special billing terms...")
 
         if st.form_submit_button("Submit Project for Admin Commercial Approval", type="primary"):
             if not client_name.strip() or not project_name.strip() or not project_code.strip() or not contract_file:
@@ -88,6 +115,7 @@ def render_pm_project_request(pm_login_id: str):
                         "contract_file_path": stored_path, "pm_notes": pm_notes.strip(), "status": "Pending Approval"
                     }).execute()
                     st.success(f"Project '{project_name}' ({clean_code}) submitted! Awaiting Admin verification.")
+                    st.session_state.pop("ai_sow_prefill", None)
                     st.rerun()
                 except Exception as e:
                     st.error(f"Could not submit project request: {e}")
