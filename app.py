@@ -123,6 +123,10 @@ def _cached_tenants_and_roles():
 st.markdown("""
     <style>
     [data-testid="stAppDeployButton"] { display: none !important; }
+    [data-testid="stToolbar"] { display: none !important; }
+    [data-testid="stToolbarActions"] { display: none !important; }
+    .viewerBadge_container__r5tak, [class*="viewerBadge"] { display: none !important; }
+
     [data-testid="stMainMenu"] { display: none !important; }
     [data-testid="stDecoration"] { display: none !important; }
     #MainMenu { visibility: hidden !important; }
