@@ -5,27 +5,76 @@ from shared.db import get_supabase_client
 from shared.mailer import send_timesheet_reminder
 
 
+from datetime import date, datetime, timedelta
+import pandas as pd
+import streamlit as st
+from shared.db import get_supabase_client
+from shared.mailer import send_timesheet_reminder
+
+
+def get_org_settings(sb, tenant_id: str) -> dict:
+    """Fetches org-level governance & policy settings with safe enterprise defaults."""
+    defaults = {
+        "tenant_id": tenant_id,
+        "auto_lock_cutoff_day": 5,
+        "allow_org_admin_audit_unlock": False,
+        "expense_receipt_threshold": 0.0,
+        "default_payment_terms_days": 30,
+        "po_burn_alert_pct": 80,
+        "standard_weekly_hours": 40.0,
+        "require_client_ts_ack": False,
+    }
+    if not tenant_id:
+        return defaults
+    try:
+        res = sb.table("ll_org_settings").select("*").eq("tenant_id", tenant_id).execute()
+        if res.data:
+            defaults.update({k: v for k, v in res.data[0].items() if v is not None})
+    except Exception:
+        pass
+    return defaults
+
+
 def is_date_in_locked_period(sb, tenant_id: str, check_date) -> tuple[bool, str]:
-    """Returns (True, 'YYYY-MM') if check_date falls in a locked accounting month."""
+    """Checks manual lock table AND org auto_lock_cutoff_day rule."""
     if not check_date or not tenant_id:
         return False, ""
     if isinstance(check_date, str):
-        period_str = check_date[:7]
+        dt = date.fromisoformat(check_date[:10])
     else:
-        period_str = check_date.strftime("%Y-%m")
+        dt = check_date
+    period_str = dt.strftime("%Y-%m")
+
     try:
         res = (
             sb.table("ll_locked_periods")
-            .select("period_month, is_locked")
+            .select("is_locked, unlocked_at")
             .eq("tenant_id", tenant_id)
             .eq("period_month", period_str)
-            .eq("is_locked", True)
             .execute()
         )
         if res.data:
-            return True, period_str
+            row = res.data[0]
+            if row.get("is_locked"):
+                return True, f"{period_str} (Manually Locked)"
+            if row.get("unlocked_at"):
+                return False, period_str
     except Exception:
         pass
+
+    # Evaluate automated rolling cutoff rule (e.g., 5th or 7th of next month)
+    settings = get_org_settings(sb, tenant_id)
+    cutoff_day = int(settings.get("auto_lock_cutoff_day") or 0)
+    if cutoff_day > 0:
+        today = date.today()
+        # First day of the month following check_date
+        if dt.month == 12:
+            lock_trigger_date = date(dt.year + 1, 1, min(cutoff_day, 28))
+        else:
+            lock_trigger_date = date(dt.year, dt.month + 1, min(cutoff_day, 28))
+        if today > lock_trigger_date:
+            return True, f"{period_str} (Auto-Locked after {cutoff_day}th)"
+
     return False, period_str
 
 
@@ -320,12 +369,89 @@ def _render_expenses_tab(sb, tenant_id: str, current_user: dict):
                         st.rerun()
 
 
+def _render_org_settings_tab(sb, tenant_id: str, current_user: dict):
+    st.subheader("Organization Policy & Governance Settings")
+    role = current_user.get("role", "")
+    actor = current_user.get("login_id", "system")
+    cfg = get_org_settings(sb, tenant_id)
+
+    with st.form("org_settings_form"):
+        st.markdown("#### 1. Accounting Period Auto-Lock Rule")
+        c1, c2 = st.columns(2)
+        cutoff = c1.number_input(
+            "Auto-Lock Prior Month After Calendar Day (0 = Manual Lock Only)",
+            min_value=0,
+            max_value=28,
+            value=int(cfg["auto_lock_cutoff_day"]),
+            help="Example: Set to 5 to automatically lock November on December 6th. Set to 7 for 7th calendar day.",
+        )
+        pay_terms = c2.number_input(
+            "Default Invoice Payment Terms (Days)",
+            min_value=0,
+            max_value=180,
+            value=int(cfg["default_payment_terms_days"]),
+        )
+
+        st.markdown("#### 2. Expense, Timesheet & SOW Thresholds")
+        c3, c4, c5 = st.columns(3)
+        rec_thresh = c3.number_input(
+            "Receipt Mandatory Above Amount (0 = Always Required)",
+            min_value=0.0,
+            step=100.0,
+            value=float(cfg["expense_receipt_threshold"]),
+        )
+        po_pct = c4.number_input(
+            "PO Burn Alert Threshold (%)",
+            min_value=50,
+            max_value=100,
+            value=int(cfg["po_burn_alert_pct"]),
+        )
+        wk_hrs = c5.number_input(
+            "Standard Weekly Capacity Hours",
+            min_value=10.0,
+            max_value=80.0,
+            step=1.0,
+            value=float(cfg["standard_weekly_hours"]),
+        )
+        req_ack = st.checkbox(
+            "Require Client Portal Timesheet Sign-Off Before Billing T&M Hours",
+            value=bool(cfg["require_client_ts_ack"]),
+        )
+
+        allow_org_unlock = bool(cfg["allow_org_admin_audit_unlock"])
+        if role == "super_admin":
+            st.markdown("#### 3. Super Admin Platform Controls")
+            allow_org_unlock = st.checkbox(
+                "Allow Tenant Org Admin to Perform Audit Unlocks on Locked Periods",
+                value=allow_org_unlock,
+            )
+
+        if st.form_submit_button("Save Organization Settings", type="primary"):
+            payload = {
+                "tenant_id": tenant_id,
+                "auto_lock_cutoff_day": int(cutoff),
+                "allow_org_admin_audit_unlock": allow_org_unlock,
+                "expense_receipt_threshold": float(rec_thresh),
+                "default_payment_terms_days": int(pay_terms),
+                "po_burn_alert_pct": int(po_pct),
+                "standard_weekly_hours": float(wk_hrs),
+                "require_client_ts_ack": req_ack,
+                "updated_by": actor,
+                "updated_at": datetime.utcnow().isoformat(),
+            }
+            sb.table("ll_org_settings").upsert(payload).execute()
+            st.success("Organization settings saved successfully.")
+            st.rerun()
+
+
 def render_governance_ops(current_user: dict, tenant_id: str, company_name: str = "LogicLedger Systems"):
     """Main entry point for Phase 3 Governance & Ops module."""
     sb = get_supabase_client()
     role = current_user.get("role", "")
     if role in ("super_admin", "admin", "pm"):
-        t1, t2, t3 = st.tabs(["Timesheet Compliance & Reminders", "Month-End Period Lock", "Project Expenses"])
+        t1, t2, t3, t4 = st.tabs(
+            ["Timesheet Compliance", "Period Lock & Audit", "Project Expenses", "Organization Settings"]
+        )
         with t1:
             _render_compliance_tab(sb, tenant_id, company_name)
         with t2:
@@ -335,5 +461,10 @@ def render_governance_ops(current_user: dict, tenant_id: str, company_name: str 
                 st.info("Period Lock controls are restricted to Organization Admins and Super Admins.")
         with t3:
             _render_expenses_tab(sb, tenant_id, current_user)
+        with t4:
+            if role in ("super_admin", "admin"):
+                _render_org_settings_tab(sb, tenant_id, current_user)
+            else:
+                st.info("Organization Settings are restricted to Admins.")
     else:
         _render_expenses_tab(sb, tenant_id, current_user)
