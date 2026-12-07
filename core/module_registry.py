@@ -44,6 +44,9 @@ PERMISSION_REGISTRY = {
     "can_allocate_resources": "Allocate Resources to Projects & Manage Staffing",
     "can_manage_master_data": "Manage Custom Roles, Billing Types & Master Lookups",
     "can_view_reports": "Access Analytics, Utilization & Bench Reports",
+    "can_manage_hr": "Manage Employee HR Profiles, Leave Policies & Holidays",
+    "can_view_hr_reports": "View HR Leave Balances, OOO & Payroll LOP Reports",
+
 
 }
 
