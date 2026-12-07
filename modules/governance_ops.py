@@ -96,11 +96,12 @@ def _render_compliance_tab(sb, tenant_id: str, company_name: str):
         st.info("No active timesheet-enabled users found for this organization.")
         return
 
+    staff_ids = [u["login_id"] for u in staff]
     ts_res = (
         sb.table("ll_timesheets")
         .select("employee_login_id, status, submitted_at")
-        .eq("tenant_id", tenant_id)
         .eq("week_start_date", week_str)
+        .in_("employee_login_id", staff_ids)
         .execute()
     )
     ts_map = {r["employee_login_id"]: r for r in (ts_res.data or [])}
@@ -203,7 +204,7 @@ def _render_period_lock_tab(sb, tenant_id: str, current_user: dict):
         except Exception as exc:
             st.error(f"Could not lock period: {exc}")
 
-    res = (
+        res = (
         sb.table("ll_locked_periods")
         .select("*")
         .eq("tenant_id", tenant_id)
@@ -211,16 +212,36 @@ def _render_period_lock_tab(sb, tenant_id: str, current_user: dict):
         .execute()
     )
     records = res.data or []
-    if not records:
-        st.info("No accounting periods have been locked yet.")
+    rec_map = {r["period_month"]: r for r in records}
+
+    # Include any past months that are currently auto-locked by org cutoff rule
+    combined_records = list(records)
+    for m_str in months:
+        if m_str not in rec_map:
+            auto_lk, reason_lbl = is_date_in_locked_period(sb, tenant_id, f"{m_str}-01")
+            if auto_lk:
+                combined_records.append({
+                    "period_month": m_str,
+                    "is_locked": True,
+                    "locked_by": f"System ({reason_lbl})",
+                    "locked_at": "Auto-Cutoff",
+                    "unlocked_by": None,
+                    "unlock_reason": None,
+                    "unlocked_at": None,
+                })
+    combined_records.sort(key=lambda x: x["period_month"], reverse=True)
+
+    if not combined_records:
+        st.info("No accounting periods are currently locked.")
         return
 
-    df = pd.DataFrame(records)[
+    df = pd.DataFrame(combined_records)[
         ["period_month", "is_locked", "locked_by", "locked_at", "unlocked_by", "unlock_reason", "unlocked_at"]
     ]
     st.dataframe(df, use_container_width=True, hide_index=True)
 
-    locked_only = [r["period_month"] for r in records if r.get("is_locked")]
+    locked_only = [r["period_month"] for r in combined_records if r.get("is_locked")]
+
     if locked_only:
         st.markdown("#### Super Admin Audit Unlock")
         if role != "super_admin":
