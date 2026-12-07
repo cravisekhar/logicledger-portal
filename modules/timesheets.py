@@ -376,3 +376,80 @@ def render_timesheet_reports():
     st.dataframe(view, use_container_width=True, hide_index=True)
     st.download_button("Download Filtered Timesheet Report (.csv)", data=view.to_csv(index=False).encode("utf-8"),
                        file_name=f"LogicLedger_Timesheet_Report_{date.today()}.csv", mime="text/csv", type="primary")
+
+    def render_external_timesheet_importer():
+    from shared.excel_io import render_excel_io_bar
+
+    sb = get_supabase()
+    tenant_id = st.session_state.get("active_tenant_id") or "TENANT-DEFAULT"
+    st.subheader("📥 External / Client Timesheet Importer (AI-Mapped)")
+    st.caption("Upload daily timesheets from Excel, CSV, Jira, Harvest, or Toggl. Approved rows flow directly into Billing & PDF Invoicing.")
+
+    projects = [p for p in (sb.table("ll_projects").select("*").eq("status", "Active").execute().data or [])
+                if (p.get("tenant_id") or "TENANT-DEFAULT") == tenant_id]
+    code_to_proj = {p["project_code"].upper(): p for p in projects}
+    tasks = sb.table("ll_tasks").select("*").eq("is_active", True).execute().data or []
+
+    def _import_external_ts(df_in: pd.DataFrame) -> int:
+        count = 0
+        for _, r in df_in.iterrows():
+            p_code = str(r.get("project_code", "")).strip().upper()
+            emp_id = str(r.get("employee_login_id", "")).strip().lower()
+            proj = code_to_proj.get(p_code)
+            if not proj or not emp_id or emp_id == "nan":
+                continue
+
+            hrs = float(pd.to_numeric(r.get("hours", 0), errors="coerce") or 0.0)
+            if hrs <= 0:
+                continue
+
+            w_date = date.fromisoformat(str(r.get("work_date", date.today()))[:10])
+            wk_start = get_monday(w_date)
+            day_col = DB_DAY_COLS[w_date.weekday()]
+
+            t_name = str(r.get("task_name", "")).strip()
+            matched_t = next((t for t in tasks if t["task_name"].lower() == t_name.lower()
+                              and (t["project_id"] is None or t["project_id"] == proj["project_id"])), None)
+            if not matched_t:
+                matched_t = next((t for t in tasks if t["project_id"] is None or t["project_id"] == proj["project_id"]), None)
+            if not matched_t:
+                continue
+
+            raw_st = str(r.get("approval_status", "Approved")).strip().title()
+            line_st = raw_st if raw_st in ("Draft", "Submitted", "Approved") else "Approved"
+            notes = "" if pd.isna(r.get("work_notes")) else str(r.get("work_notes")).strip()
+
+            wk_rows = sb.table("ll_timesheets").select("*").eq("employee_login_id", emp_id).eq("week_start_date", str(wk_start)).execute().data
+            wk = wk_rows[0] if wk_rows else sb.table("ll_timesheets").insert({
+                "tenant_id": tenant_id, "employee_login_id": emp_id, "week_start_date": str(wk_start), "status": line_st
+            }).execute().data[0]
+
+            existing_ent = sb.table("ll_timesheet_entries").select("*").eq("week_id", wk["week_id"]).eq("project_id", proj["project_id"]).eq("task_id", matched_t["task_id"]).is_("invoice_id", "null").execute().data
+            if existing_ent:
+                ent = existing_ent[0]
+                new_hrs = round(float(ent.get(day_col) or 0.0) + hrs, 2)
+                merged_notes = f"{ent.get('work_notes') or ''} | {notes}".strip(" |")
+                sb.table("ll_timesheet_entries").update({
+                    day_col: new_hrs, "work_notes": merged_notes, "line_status": line_st
+                }).eq("entry_id", ent["entry_id"]).execute()
+            else:
+                payload = {
+                    "week_id": wk["week_id"], "project_id": proj["project_id"], "task_id": matched_t["task_id"],
+                    "mon_hrs": 0, "tue_hrs": 0, "wed_hrs": 0, "thu_hrs": 0, "fri_hrs": 0, "sat_hrs": 0, "sun_hrs": 0,
+                    day_col: hrs, "work_notes": notes, "line_status": line_st
+                }
+                sb.table("ll_timesheet_entries").insert(payload).execute()
+            count += 1
+        return count
+
+    render_excel_io_bar(
+        tab_key="external_timesheets",
+        template_columns=["project_code", "employee_login_id", "task_name", "work_date", "hours", "work_notes", "approval_status"],
+        sample_row={
+            "project_code": "SOW-2026-01", "employee_login_id": "priya.k", "task_name": "Development",
+            "work_date": str(date.today()), "hours": 8.0, "work_notes": "Sprint API integration", "approval_status": "Approved"
+        },
+        export_df=pd.DataFrame(),
+        file_prefix="External_Timesheets",
+        on_import_callback=_import_external_ts
+    )
