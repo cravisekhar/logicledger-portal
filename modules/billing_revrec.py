@@ -4,6 +4,8 @@ import pandas as pd
 from datetime import date, timedelta
 from shared.db import get_supabase
 from shared.invoice_pdf import generate_invoice_pdf_bytes
+from modules.governance_ops import is_date_in_locked_period, get_org_settings
+
 
 DB_DAY_COLS = ["mon_hrs", "tue_hrs", "wed_hrs", "thu_hrs", "fri_hrs", "sat_hrs", "sun_hrs"]
 
@@ -95,6 +97,36 @@ def _render_run_billing(sb, tenant_id: str, actor_id: str, seller: dict):
         st.dataframe(df_wip, use_container_width=True, hide_index=True)
     else:
         st.info("No unbilled approved hours in this date window (you can still raise a Retainer or Fixed Milestone invoice below).")
+    # Fetch Approved, Unbilled Billable Expenses for this project & period
+    raw_exps = (
+        sb.table("ll_expenses")
+        .select("*")
+        .eq("project_id", pid)
+        .eq("status", "Approved")
+        .eq("is_billable", True)
+        .is_("invoice_id", "null")
+        .gte("expense_date", str(p_start))
+        .lte("expense_date", str(p_end))
+        .execute()
+        .data
+        or []
+    )
+    exp_ids_to_lock = [x["expense_id"] for x in raw_exps]
+    if raw_exps:
+        st.markdown("#### 💳 Approved Unbilled Pass-Through Expenses")
+        df_exp_wip = pd.DataFrame([
+            {
+                "Date": x["expense_date"],
+                "Employee": users_map.get(x["employee_login_id"], x["employee_login_id"]),
+                "Category": x["category"],
+                "Description": x["description"],
+                "Currency": x["currency"],
+                "Amount": float(x["amount"]),
+            }
+            for x in raw_exps
+        ])
+        st.dataframe(df_exp_wip, use_container_width=True, hide_index=True)
+
     with st.form("generate_invoice_form"):
         fx_rate = 1.0
         if curr != "INR":
