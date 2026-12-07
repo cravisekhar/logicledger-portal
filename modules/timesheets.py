@@ -3,6 +3,8 @@ import pandas as pd
 import plotly.express as px
 from datetime import date, timedelta, datetime, timezone
 from shared.db import get_supabase, ensure_global_allocation
+from modules.governance_ops import is_date_in_locked_period
+
 
 DAY_KEYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 DB_DAY_COLS = ["mon_hrs", "tue_hrs", "wed_hrs", "thu_hrs", "fri_hrs", "sat_hrs", "sun_hrs"]
@@ -55,6 +57,12 @@ def render_employee_timesheet(employee_login_id: str, employee_name: str):
     week_start = get_monday(picked_date)
     week_end = week_start + timedelta(days=6)
     st.info(f"Active Week: **{week_start.strftime('%d %b %Y')} (Mon)** to **{week_end.strftime('%d %b %Y')} (Sun)**")
+    tenant_id = st.session_state.get("active_tenant_id") or "TENANT-DEFAULT"
+    is_locked, lock_label = is_date_in_locked_period(sb, tenant_id, week_start)
+    if is_locked:
+        st.error(f"🔒 **Accounting Period Locked ({lock_label}):** Timesheet additions, edits, and submissions are disabled for this closed month. Contact your Admin for an audit unlock.")
+        return
+
 
     wk_res = sb.table("ll_timesheets").select("*").eq("employee_login_id", employee_login_id).eq("week_start_date", str(week_start)).execute().data
     wk = wk_res[0] if wk_res else sb.table("ll_timesheets").insert({
