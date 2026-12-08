@@ -3,14 +3,14 @@ import pandas as pd
 from datetime import datetime, timezone, date
 from shared.db import get_supabase, upload_contract_pdf, get_contract_download_url
 from shared.excel_io import render_excel_io_bar
-from core.ai_ingestor import extract_sow_terms_from_pdf
 from shared.custom_fields import render_custom_field_inputs, flatten_custom_columns, log_audit_event
 from shared.drilldown_hub import open_entity
-
+from core.ai_ingestor import extract_sow_terms_from_pdf
 
 
 def render_pm_project_request(pm_login_id: str):
     sb = get_supabase()
+    tenant_id = st.session_state.get("active_tenant_id") or "TENANT-DEFAULT"
     st.subheader("Raise New Project Request (Maker)")
     st.caption("Submit project details individually or bulk-import via Excel template.")
 
@@ -24,6 +24,7 @@ def render_pm_project_request(pm_login_id: str):
             if not code or code == "NAN":
                 continue
             sb.table("ll_projects").upsert({
+                "tenant_id": tenant_id,
                 "project_code": code,
                 "client_name": str(r["client_name"]).strip(),
                 "project_name": str(r["project_name"]).strip(),
@@ -36,7 +37,7 @@ def render_pm_project_request(pm_login_id: str):
                 "currency": str(r.get("currency", "INR")).strip(),
                 "cap_hours": float(r.get("cap_hours", 0)),
                 "pm_notes": str(r.get("pm_notes", "")),
-                "status": "Pending Approval"
+                "status": "Pending Approval",
             }, on_conflict="project_code").execute()
             count += 1
         return count
@@ -47,9 +48,9 @@ def render_pm_project_request(pm_login_id: str):
         sample_row={
             "project_code": "SOW-2026-01", "client_name": "Apex Digital", "project_name": "Cloud ERP Migration",
             "billing_model": "T&M", "currency": "INR", "contract_value": 500000, "cap_hours": 200,
-            "start_date": "2026-04-01", "end_date": "2026-06-30", "pm_notes": "Phase 1 delivery"
+            "start_date": "2026-04-01", "end_date": "2026-06-30", "pm_notes": "Phase 1 delivery",
         },
-        export_df=df_my, file_prefix="PM_Projects", on_import_callback=import_pm_projects
+        export_df=df_my, file_prefix="PM_Projects", on_import_callback=import_pm_projects,
     )
 
     ai_prefill = st.session_state.get("ai_sow_prefill") or {}
@@ -63,8 +64,6 @@ def render_pm_project_request(pm_login_id: str):
                     st.rerun()
                 except Exception as e:
                     st.error(f"AI extraction failed: {e}")
-
-    
     with st.form("pm_project_request_form", clear_on_submit=True):
         c1, c2, c3 = st.columns(3)
         with c1:
@@ -99,12 +98,13 @@ def render_pm_project_request(pm_login_id: str):
 
         contract_file = st.file_uploader("Upload Signed Contract / SOW (PDF or DOCX) *", type=["pdf", "docx"])
         pm_notes = st.text_area("Scope Summary & Key Deliverables", value=ai_prefill.get("pm_notes", ""), placeholder="Briefly list milestones, exclusions, or special billing terms...")
-        tenant_id = st.session_state.get("active_tenant_id") or "TENANT-DEFAULT"
         cf_vals, missing_cf = render_custom_field_inputs(sb, tenant_id, "projects", {}, key_prefix="proj_cf")
 
         if st.form_submit_button("Submit Project for Admin Commercial Approval", type="primary"):
             if not client_name.strip() or not project_name.strip() or not project_code.strip() or not contract_file:
                 st.error("Please fill all required fields (*) and attach the signed SOW document.")
+            elif missing_cf:
+                st.error(f"Missing required custom fields: {', '.join(missing_cf)}")
             elif end_date < start_date:
                 st.error("End Date cannot be earlier than Start Date.")
             else:
@@ -112,20 +112,20 @@ def render_pm_project_request(pm_login_id: str):
                     clean_code = project_code.strip().upper()
                     stored_path = upload_contract_pdf(contract_file.getvalue(), contract_file.name, clean_code)
                     sb.table("ll_projects").insert({
-                        "project_code": clean_code, "client_name": client_name.strip(),
+                        "tenant_id": tenant_id, "project_code": clean_code, "client_name": client_name.strip(),
                         "project_name": project_name.strip(), "is_global": False, "pm_login_id": pm_login_id,
                         "billing_model": billing_model, "start_date": str(start_date), "end_date": str(end_date),
                         "contract_value": contract_value, "currency": currency, "cap_hours": cap_hours,
-                        "contract_file_path": stored_path, "pm_notes": pm_notes.strip(), "status": "Pending Approval"
-                        "tenant_id": tenant_id, "custom_data": cf_vals
+                        "contract_file_path": stored_path, "pm_notes": pm_notes.strip(),
+                        "status": "Pending Approval", "custom_data": cf_vals,
                     }).execute()
+                    log_audit_event(tenant_id, pm_login_id, "Projects", "CREATE", clean_code, f"Submitted project '{project_name.strip()}'")
                     st.success(f"Project '{project_name}' ({clean_code}) submitted! Awaiting Admin verification.")
                     st.session_state.pop("ai_sow_prefill", None)
                     st.rerun()
                 except Exception as e:
                     st.error(f"Could not submit project request: {e}")
 
-    # ITEM 4: Edit & Resubmit Rejected Projects
     rejected_projs = [p for p in my_projs if p.get("status") == "Rejected"]
     if rejected_projs:
         st.markdown("---")
@@ -145,13 +145,11 @@ def render_pm_project_request(pm_login_id: str):
                     r_curr = rc2.selectbox("Currency *", currencies, index=currencies.index(cur_c) if cur_c in currencies else 0)
                     r_val = rc3.number_input("Total Contract Value *", value=float(r_proj.get("contract_value") or 0), step=1000.0)
                     r_cap = rc3.number_input("Cap Hours *", value=float(r_proj.get("cap_hours") or 0), step=10.0)
-
                     rd1, rd2 = st.columns(2)
                     r_start = rd1.date_input("Start Date *", value=date.fromisoformat(str(r_proj["start_date"])[:10]))
                     r_end = rd2.date_input("End Date *", value=date.fromisoformat(str(r_proj["end_date"])[:10]))
-                    r_file = st.file_uploader("Replace SOW Document (Optional — keeps existing if blank)", type=["pdf", "docx"], key=f"rfile_{r_proj['project_id']}")
+                    r_file = st.file_uploader("Replace SOW Document (Optional)", type=["pdf", "docx"], key=f"rfile_{r_proj['project_id']}")
                     r_notes = st.text_area("Updated Scope / Response Notes", value=str(r_proj.get("pm_notes") or ""))
-
                     if st.form_submit_button("Resubmit Project for Approval", type="primary"):
                         if r_end < r_start:
                             st.error("End Date cannot be earlier than Start Date.")
@@ -160,7 +158,7 @@ def render_pm_project_request(pm_login_id: str):
                                 "client_name": r_client.strip(), "project_name": r_name.strip(),
                                 "billing_model": r_model, "currency": r_curr, "contract_value": r_val,
                                 "cap_hours": r_cap, "start_date": str(r_start), "end_date": str(r_end),
-                                "pm_notes": r_notes.strip(), "status": "Pending Approval"
+                                "pm_notes": r_notes.strip(), "status": "Pending Approval",
                             }
                             if r_file is not None:
                                 upd["contract_file_path"] = upload_contract_pdf(r_file.getvalue(), r_file.name, r_proj["project_code"])
@@ -177,6 +175,7 @@ def render_pm_project_request(pm_login_id: str):
         st.info("No project requests raised yet.")
 def render_admin_project_approvals(admin_login_id: str):
     sb = get_supabase()
+    tenant_id = st.session_state.get("active_tenant_id") or "TENANT-DEFAULT"
     st.subheader("Commercial Verification & Project Approvals (Checker)")
 
     all_projs = sb.table("ll_projects").select("*").order("created_at", desc=True).execute().data or []
@@ -189,6 +188,7 @@ def render_admin_project_approvals(admin_login_id: str):
             if not code or code == "NAN":
                 continue
             sb.table("ll_projects").upsert({
+                "tenant_id": tenant_id,
                 "project_code": code, "client_name": str(r["client_name"]).strip(),
                 "project_name": str(r["project_name"]).strip(), "is_global": False,
                 "pm_login_id": str(r.get("pm_login_id", admin_login_id)).strip().lower(),
@@ -200,7 +200,7 @@ def render_admin_project_approvals(admin_login_id: str):
                 "overage_rate": float(r.get("overage_rate", 0)),
                 "tax_type": str(r.get("tax_type", "18% GST")).strip(),
                 "status": str(r.get("status", "Active")).strip(),
-                "approved_by": admin_login_id, "approved_at": datetime.now(timezone.utc).isoformat()
+                "approved_by": admin_login_id, "approved_at": datetime.now(timezone.utc).isoformat(),
             }, on_conflict="project_code").execute()
             count += 1
         return count
@@ -212,9 +212,9 @@ def render_admin_project_approvals(admin_login_id: str):
             "project_code": "SOW-2026-01", "client_name": "Apex Digital", "project_name": "Cloud ERP Migration",
             "pm_login_id": "pm1", "billing_model": "T&M", "currency": "INR", "contract_value": 500000,
             "cap_hours": 200, "overage_rate": 2800, "tax_type": "18% GST",
-            "start_date": "2026-04-01", "end_date": "2026-06-30", "status": "Active"
+            "start_date": "2026-04-01", "end_date": "2026-06-30", "status": "Active",
         },
-        export_df=df_all, file_prefix="Projects_Master", on_import_callback=import_admin_projects
+        export_df=df_all, file_prefix="Projects_Master", on_import_callback=import_admin_projects,
     )
 
     pending = [p for p in all_projs if p.get("status") == "Pending Approval"]
@@ -257,8 +257,9 @@ def render_admin_project_approvals(admin_login_id: str):
                             "tax_type": tax_type, "target_margin_pct": target_margin,
                             "admin_remarks": admin_remarks.strip() or "Verified & Approved",
                             "status": "Active", "approved_by": admin_login_id,
-                            "approved_at": datetime.now(timezone.utc).isoformat()
+                            "approved_at": datetime.now(timezone.utc).isoformat(),
                         }).eq("project_id", proj["project_id"]).execute()
+                        log_audit_event(tenant_id, admin_login_id, "Projects", "APPROVE", proj["project_code"], "Activated project SOW")
                         st.success(f"Project {proj['project_code']} is now ACTIVE!")
                         st.rerun()
 
@@ -267,7 +268,7 @@ def render_admin_project_approvals(admin_login_id: str):
                             st.error("Please enter a reason in 'Admin Verification Notes'.")
                         else:
                             sb.table("ll_projects").update({
-                                "admin_remarks": admin_remarks.strip(), "status": "Rejected"
+                                "admin_remarks": admin_remarks.strip(), "status": "Rejected",
                             }).eq("project_id", proj["project_id"]).execute()
                             st.warning(f"Returned {proj['project_code']} to PM.")
                             st.rerun()
@@ -279,17 +280,19 @@ def render_admin_project_approvals(admin_login_id: str):
 
     if not df_all.empty:
         p_cols = [c for c in ["project_code", "client_name", "project_name", "billing_model", "start_date", "end_date", "contract_value", "cap_hours", "overage_rate", "tax_type", "status"] if c in df_all.columns]
-        st.dataframe(df_all[p_cols], use_container_width=True, hide_index=True)
-        d_col1, d_col2 = st.columns([3, 1.5])
-         client_projs = df_all[df_all.get("is_global", False) != True] if "is_global" in df_all.columns else df_all
-         p360_opts = {f"{r['project_code']} — {r['project_name']} ({r['client_name']})": r for _, r in client_projs.iterrows()}
-         if p360_opts:
-             sel_360 = d_col1.selectbox("🔍 Open 360° Project Workspace (Members, Tasks, CRs, Invoices)", list(p360_opts.keys()), key="sel_proj_360_bar")
-             d_col2.markdown("<div style='height:28px;'></div>", unsafe_allow_html=True)
-             if d_col2.button("Open Project 360° →", type="primary", use_container_width=True, key="btn_open_proj_360"):
-                 rec = p360_opts[sel_360]
-                 open_entity("project", int(rec["project_id"]), f"{rec['project_code']} — {rec['project_name']}")
+        disp_list = df_all[p_cols].to_dict(orient="records")
+        disp_list = flatten_custom_columns(sb, tenant_id, "projects", all_projs, disp_list)
+        st.dataframe(pd.DataFrame(disp_list), use_container_width=True, hide_index=True)
 
+        d_col1, d_col2 = st.columns([3, 1.5])
+        client_projs = df_all[df_all["is_global"] != True] if "is_global" in df_all.columns else df_all
+        p360_opts = {f"{r['project_code']} — {r['project_name']} ({r['client_name']})": r for _, r in client_projs.iterrows()}
+        if p360_opts:
+            sel_360 = d_col1.selectbox("🔍 Open 360° Project Workspace (Members, Tasks, CRs, Invoices)", list(p360_opts.keys()), key="sel_proj_360_bar")
+            d_col2.markdown("<div style='height:28px;'></div>", unsafe_allow_html=True)
+            if d_col2.button("Open Project 360° →", type="primary", use_container_width=True, key="btn_open_proj_360"):
+                rec = p360_opts[sel_360]
+                open_entity("project", int(rec["project_id"]), f"{rec['project_code']} — {rec['project_name']}")
 
         proj_choices = ["— Select a project to edit —"] + [f"{r['project_code']} — {r['project_name']}" for _, r in df_all.iterrows()]
         picked_p = st.selectbox("✏️ Edit Project Details", proj_choices, key="pick_proj_to_edit")
@@ -319,7 +322,6 @@ def render_admin_project_approvals(admin_login_id: str):
                     cur_t = str(p_rec.get("tax_type", "18% GST"))
                     ep_tax = pc8.selectbox("Tax Rule", taxes, index=taxes.index(cur_t) if cur_t in taxes else 0)
 
-                    # ITEM 6: Permission-gated Start Date & End Date editing
                     pd1, pd2, _ = st.columns([1, 1, 2])
                     cur_start = date.fromisoformat(str(p_rec.get("start_date") or date.today())[:10])
                     cur_end = date.fromisoformat(str(p_rec.get("end_date") or date.today())[:10])
@@ -334,11 +336,12 @@ def render_admin_project_approvals(admin_login_id: str):
                                 "client_name": ep_client.strip(), "project_name": ep_name.strip(),
                                 "billing_model": ep_model, "status": ep_status,
                                 "contract_value": ep_val, "cap_hours": ep_cap,
-                                "overage_rate": ep_ovg, "tax_type": ep_tax
+                                "overage_rate": ep_ovg, "tax_type": ep_tax,
                             }
                             if can_edit_dates:
                                 upd_payload["start_date"] = str(ep_start)
                                 upd_payload["end_date"] = str(ep_end)
                             sb.table("ll_projects").update(upd_payload).eq("project_id", int(p_rec["project_id"])).execute()
+                            log_audit_event(tenant_id, admin_login_id, "Projects", "UPDATE", sel_code, f"Updated project details (status={ep_status})")
                             st.success(f"Updated project '{sel_code}'!")
                             st.rerun()
