@@ -4,6 +4,8 @@ from datetime import datetime, timezone, date
 from shared.db import get_supabase, upload_contract_pdf, get_contract_download_url
 from shared.excel_io import render_excel_io_bar
 from core.ai_ingestor import extract_sow_terms_from_pdf
+from shared.custom_fields import render_custom_field_inputs, flatten_custom_columns, log_audit_event
+from shared.drilldown_hub import open_entity
 
 
 
@@ -97,6 +99,8 @@ def render_pm_project_request(pm_login_id: str):
 
         contract_file = st.file_uploader("Upload Signed Contract / SOW (PDF or DOCX) *", type=["pdf", "docx"])
         pm_notes = st.text_area("Scope Summary & Key Deliverables", value=ai_prefill.get("pm_notes", ""), placeholder="Briefly list milestones, exclusions, or special billing terms...")
+        tenant_id = st.session_state.get("active_tenant_id") or "TENANT-DEFAULT"
+         cf_vals, missing_cf = render_custom_field_inputs(sb, tenant_id, "projects", {}, key_prefix="proj_cf")
 
         if st.form_submit_button("Submit Project for Admin Commercial Approval", type="primary"):
             if not client_name.strip() or not project_name.strip() or not project_code.strip() or not contract_file:
@@ -275,6 +279,16 @@ def render_admin_project_approvals(admin_login_id: str):
     if not df_all.empty:
         p_cols = [c for c in ["project_code", "client_name", "project_name", "billing_model", "start_date", "end_date", "contract_value", "cap_hours", "overage_rate", "tax_type", "status"] if c in df_all.columns]
         st.dataframe(df_all[p_cols], use_container_width=True, hide_index=True)
+        d_col1, d_col2 = st.columns([3, 1.5])
+         client_projs = df_all[df_all.get("is_global", False) != True] if "is_global" in df_all.columns else df_all
+         p360_opts = {f"{r['project_code']} — {r['project_name']} ({r['client_name']})": r for _, r in client_projs.iterrows()}
+         if p360_opts:
+             sel_360 = d_col1.selectbox("🔍 Open 360° Project Workspace (Members, Tasks, CRs, Invoices)", list(p360_opts.keys()), key="sel_proj_360_bar")
+             d_col2.markdown("<div style='height:28px;'></div>", unsafe_allow_html=True)
+             if d_col2.button("Open Project 360° →", type="primary", use_container_width=True, key="btn_open_proj_360"):
+                 rec = p360_opts[sel_360]
+                 open_entity("project", int(rec["project_id"]), f"{rec['project_code']} — {rec['project_name']}")
+
 
         proj_choices = ["— Select a project to edit —"] + [f"{r['project_code']} — {r['project_name']}" for _, r in df_all.iterrows()]
         picked_p = st.selectbox("✏️ Edit Project Details", proj_choices, key="pick_proj_to_edit")
