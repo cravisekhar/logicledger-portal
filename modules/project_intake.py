@@ -6,6 +6,7 @@ from shared.excel_io import render_excel_io_bar
 from shared.custom_fields import render_custom_field_inputs, flatten_custom_columns, log_audit_event
 from shared.drilldown_hub import open_entity
 from core.ai_ingestor import extract_sow_terms_from_pdf
+from shared.form_grid import form_row_2col, field_label
 
 
 def render_pm_project_request(pm_login_id: str):
@@ -65,39 +66,53 @@ def render_pm_project_request(pm_login_id: str):
                 except Exception as e:
                     st.error(f"AI extraction failed: {e}")
     with st.form("pm_project_request_form", clear_on_submit=True):
-        c1, c2, c3 = st.columns(3)
-        with c1:
-            client_name = st.text_input("Customer / Client Name *", value=ai_prefill.get("client_name", ""), placeholder="e.g., Apex Digital")
-            project_name = st.text_input("Project Name *", value=ai_prefill.get("project_name", ""), placeholder="e.g., Cloud ERP Migration")
-        with c2:
-            project_code = st.text_input("Project / SOW Code *", value=ai_prefill.get("project_code", ""), placeholder="e.g., SOW-2026-01")
-            b_models = ["T&M", "Monthly Retainer", "Fixed Milestone"]
-            ai_bm = ai_prefill.get("billing_model", "T&M")
-            billing_model = st.selectbox("Billing Model *", b_models, index=b_models.index(ai_bm) if ai_bm in b_models else 0)
-        with c3:
-            currs = ["INR", "USD", "GBP", "EUR", "AED"]
-            ai_cur = ai_prefill.get("currency", "INR")
-            currency = st.selectbox("Currency *", currs, index=currs.index(ai_cur) if ai_cur in currs else 0)
-            contract_value = st.number_input("Total Contract Value *", min_value=0.0, value=float(ai_prefill.get("contract_value") or 0.0), step=1000.0)
+        l1, i1, l2, i2 = form_row_2col()
+        field_label(l1, "Client Name *")
+        client_name = i1.text_input("Client Name", value=ai_prefill.get("client_name", ""), placeholder="e.g., Apex Digital", label_visibility="collapsed")
+        field_label(l2, "Project Name *")
+        project_name = i2.text_input("Project Name", value=ai_prefill.get("project_name", ""), placeholder="e.g., Cloud ERP Migration", label_visibility="collapsed")
 
-        d1, d2, d3 = st.columns(3)
-        with d1:
-            try:
-                def_sd = date.fromisoformat(str(ai_prefill.get("start_date"))[:10]) if ai_prefill.get("start_date") else date.today()
-            except Exception:
-                def_sd = date.today()
-            start_date = st.date_input("Start Date *", value=def_sd)
-        with d2:
-            try:
-                def_ed = date.fromisoformat(str(ai_prefill.get("end_date"))[:10]) if ai_prefill.get("end_date") else date.today()
-            except Exception:
-                def_ed = date.today()
-            end_date = st.date_input("End Date *", value=def_ed)
-        with d3:
-            cap_hours = st.number_input("Contracted / Monthly Cap Hours *", min_value=0.0, value=float(ai_prefill.get("cap_hours") or 0.0), step=10.0)
+        l3, i3, l4, i4 = form_row_2col()
+        field_label(l3, "Project / SOW Code *")
+        project_code = i3.text_input("Project Code", value=ai_prefill.get("project_code", ""), placeholder="e.g., SOW-2026-01", label_visibility="collapsed")
+        field_label(l4, "Billing Model *")
+        b_models = ["T&M", "Monthly Retainer", "Fixed Milestone"]
+        ai_bm = ai_prefill.get("billing_model", "T&M")
+        billing_model = i4.selectbox("Billing Model", b_models, index=b_models.index(ai_bm) if ai_bm in b_models else 0, label_visibility="collapsed")
 
-        contract_file = st.file_uploader("Upload Signed Contract / SOW (PDF or DOCX) *", type=["pdf", "docx"])
-        pm_notes = st.text_area("Scope Summary & Key Deliverables", value=ai_prefill.get("pm_notes", ""), placeholder="Briefly list milestones, exclusions, or special billing terms...")
+        l5, i5, l6, i6 = form_row_2col()
+        field_label(l5, "Currency *")
+        currs = ["INR", "USD", "GBP", "EUR", "AED"]
+        ai_cur = ai_prefill.get("currency", "INR")
+        currency = i5.selectbox("Currency", currs, index=currs.index(ai_cur) if ai_cur in currs else 0, label_visibility="collapsed")
+        field_label(l6, "Contract Value *")
+        contract_value = i6.number_input("Contract Value", min_value=0.0, value=float(ai_prefill.get("contract_value") or 0.0), step=1000.0, label_visibility="collapsed")
+
+        try:
+            def_sd = date.fromisoformat(str(ai_prefill.get("start_date"))[:10]) if ai_prefill.get("start_date") else date.today()
+        except Exception:
+            def_sd = date.today()
+        try:
+            def_ed = date.fromisoformat(str(ai_prefill.get("end_date"))[:10]) if ai_prefill.get("end_date") else date.today()
+        except Exception:
+            def_ed = date.today()
+
+        l7, i7, l8, i8 = form_row_2col()
+        field_label(l7, "Start Date *")
+        start_date = i7.date_input("Start Date", value=def_sd, label_visibility="collapsed")
+        field_label(l8, "End Date *")
+        end_date = i8.date_input("End Date", value=def_ed, label_visibility="collapsed")
+
+        l9, i9, l10, i10 = form_row_2col()
+        field_label(l9, "Cap Hours *")
+        cap_hours = i9.number_input("Cap Hours", min_value=0.0, value=float(ai_prefill.get("cap_hours") or 0.0), step=10.0, label_visibility="collapsed")
+        field_label(l10, "Signed SOW *")
+        contract_file = i10.file_uploader("Signed SOW", type=["pdf", "docx"], label_visibility="collapsed")
+
+        l11, i11, _, _ = form_row_2col()
+        field_label(l11, "Scope & Notes")
+        pm_notes = i11.text_area("Scope & Notes", value=ai_prefill.get("pm_notes", ""), placeholder="Key milestones, exclusions, billing terms...", label_visibility="collapsed")
+
         cf_vals, missing_cf = render_custom_field_inputs(sb, tenant_id, "projects", {}, key_prefix="proj_cf")
 
         if st.form_submit_button("Submit Project for Admin Commercial Approval", type="primary"):
