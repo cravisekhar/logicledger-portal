@@ -258,6 +258,10 @@ def _render_invoice_ledger(sb, tenant_id: str, actor_id: str, seller: dict):
 
     sel_num = st.selectbox("Select Document for PDF, Payment or Credit Note", [i["invoice_number"] for i in invoices])
     cur_inv = next(i for i in invoices if i["invoice_number"] == sel_num)
+    from shared.drilldown_hub import open_entity
+    if st.button(f"🔍 Open Full 360° View for {cur_inv['invoice_number']} →", key=f"inv_360_{cur_inv['invoice_id']}"):
+        open_entity("invoice", cur_inv["invoice_id"], cur_inv["invoice_number"])
+
     inv_lines = sb.table("ll_invoice_lines").select("*").eq("invoice_id", cur_inv["invoice_id"]).execute().data or []
 
     col_pdf, col_pay, col_cn = st.columns([1.2, 1.4, 1.4])
@@ -369,22 +373,31 @@ def _render_seller_settings(sb, tenant_id: str, seller: dict):
             st.rerun()
 
 
-def render_billing_revrec(actor_login_id: str):
+def render_billing_revrec(actor_login_id: str, sub_view: str | None = None):
     sb = get_supabase()
     tenant_id = st.session_state.get("active_tenant_id") or "TENANT-DEFAULT"
     seller = _get_seller_profile(sb, tenant_id)
-    t_wip, t_inv, t_rr, t_cfg = st.tabs([
-        "⚡ Unbilled WIP & Run Billing", "📄 Invoice & Credit Note Ledger",
-        "📊 RevRec & Deferred Revenue", "🏛️ Tax & Bank Profile"
-    ])
-    with t_wip:
-        _render_run_billing(sb, tenant_id, actor_login_id, seller)
-    with t_inv:
-        _render_invoice_ledger(sb, tenant_id, actor_login_id, seller)
-    with t_rr:
+    if sub_view == "⚡ Unbilled WIP":
+        _render_run_billing(sb, tenant_id, actor_id=actor_login_id, seller=seller)
+    elif sub_view == "📄 Invoices & Credit Notes":
+        _render_invoice_ledger(sb, tenant_id, actor_id=actor_login_id, seller=seller)
+    elif sub_view == "📊 RevRec & Deferred":
         _render_revrec_ledger(sb, tenant_id)
-    with t_cfg:
+    elif sub_view == "🏛️ Tax & Bank Profile":
         _render_seller_settings(sb, tenant_id, seller)
+    else:
+        t_wip, t_inv, t_rr, t_cfg = st.tabs([
+            "⚡ Unbilled WIP & Run Billing", "📄 Invoice & Credit Note Ledger",
+            "📊 RevRec & Deferred Revenue", "🏛️ Tax & Bank Profile"
+        ])
+        with t_wip:
+            _render_run_billing(sb, tenant_id, actor_login_id, seller)
+        with t_inv:
+            _render_invoice_ledger(sb, tenant_id, actor_login_id, seller)
+        with t_rr:
+            _render_revrec_ledger(sb, tenant_id)
+        with t_cfg:
+            _render_seller_settings(sb, tenant_id, seller)
 
 def render_client_portal_reports(client_name: str):
     sb = get_supabase()
