@@ -167,44 +167,62 @@ st.markdown("""
         font-size: 16px !important;
     }
 
-    /* Compact Left Sidebar & Crisp Sub-Menus */
+    /* Slim Enterprise Left Sidebar (245px) & Crisp Left-Aligned Accordion */
     [data-testid="stSidebar"] {
         background-color: #0F172A !important;
         border-right: 1px solid #1E293B !important;
+        min-width: 245px !important;
+        max-width: 245px !important;
     }
     [data-testid="stSidebarHeader"] {
-        padding: 0.5rem 0.75rem 0 0.75rem !important;
-        min-height: 2rem !important;
+        padding: 0.45rem 0.65rem 0 0.65rem !important;
+        min-height: 1.8rem !important;
     }
     [data-testid="stSidebarUserContent"] {
-        padding-top: 0.25rem !important;
-        padding-bottom: 1rem !important;
+        padding: 0.25rem 0.6rem 1rem 0.6rem !important;
     }
     [data-testid="stSidebar"] hr {
-        margin: 0.45rem 0 !important;
+        margin: 0.4rem 0 !important;
+        border-color: #1E293B !important;
+    }
+    [data-testid="stSidebar"] [data-baseweb="select"] > div {
+        background-color: #1E293B !important;
+        border-color: #334155 !important;
+        color: #F8FAFC !important;
     }
     [data-testid="stSidebar"] * { color: #E2E8F0 !important; }
-    [data-testid="stSidebar"] div.stButton > button {
-        width: 100%;
-        text-align: left !important;
+    [data-testid="stSidebar"] .stButton {
+        width: 100% !important;
+        margin-bottom: 1px !important;
+    }
+    [data-testid="stSidebar"] .stButton > button {
+        width: 100% !important;
+        display: flex !important;
         justify-content: flex-start !important;
+        align-items: center !important;
+        text-align: left !important;
         background: transparent !important;
-        border: 1px solid transparent !important;
-        border-radius: 8px !important;
-        padding: 8px 12px !important;
-        font-size: 15.5px !important;
+        border: none !important;
+        border-radius: 7px !important;
+        padding: 6px 10px !important;
+        min-height: 34px !important;
+    }
+    [data-testid="stSidebar"] .stButton > button p {
+        text-align: left !important;
+        font-size: 14.5px !important;
         font-weight: 500 !important;
-        margin-bottom: 2px !important;
+        margin: 0 !important;
     }
-    [data-testid="stSidebar"] div.stButton > button:hover {
-        background: rgba(16, 185, 129, 0.14) !important;
-        border-color: rgba(16, 185, 129, 0.35) !important;
+    [data-testid="stSidebar"] .stButton > button:hover {
+        background: rgba(16, 185, 129, 0.12) !important;
     }
-    [data-testid="stSidebar"] div.stButton > button[kind="primary"] {
-        background: linear-gradient(90deg, #065F46 0%, #047857 100%) !important;
-        border-left: 4px solid #10B981 !important;
+    [data-testid="stSidebar"] .stButton > button[kind="primary"] {
+        background: rgba(16, 185, 129, 0.18) !important;
+        border-left: 3px solid #10B981 !important;
+        border-radius: 0 7px 7px 0 !important;
+    }
+    [data-testid="stSidebar"] .stButton > button[kind="primary"] p {
         color: #FFFFFF !important;
-        font-size: 15.5px !important;
         font-weight: 700 !important;
     }
 
@@ -430,34 +448,36 @@ with st.sidebar:
 
     st.divider()
     for mod_key in allowed_modules:
-        is_active = (st.session_state.active_module == mod_key)
-        if st.button(
-            MODULE_REGISTRY[mod_key]["label"],
-            key=f"nav_btn_{mod_key}",
-            type="primary" if is_active else "secondary",
-            use_container_width=True,
-        ):
-            clear_drilldown()
-            st.session_state.active_module = mod_key
-            st.session_state.active_sub = sub_menus.get(mod_key, [None])[0]
-            st.rerun()
+    has_subs = mod_key in sub_menus and len(sub_menus[mod_key]) > 1
+    is_active = (st.session_state.active_module == mod_key)
+    caret = ("▾ " if is_active else "▸ ") if has_subs else ""
+    if st.button(
+        f"{caret}{MODULE_REGISTRY[mod_key]['label']}",
+        key=f"nav_btn_{mod_key}",
+        type="primary" if (is_active and not has_subs) else "secondary",
+        use_container_width=True,
+    ):
+        clear_drilldown()
+        st.session_state.active_module = mod_key
+        st.session_state.active_sub = sub_menus.get(mod_key, [None])[0]
+        st.rerun()
 
-        if is_active and mod_key in sub_menus and len(sub_menus[mod_key]) > 1:
-            subs = sub_menus[mod_key]
-            if st.session_state.get("active_sub") not in subs:
-                st.session_state.active_sub = subs[0]
-            for s_item in subs:
-                is_sub_act = (st.session_state.active_sub == s_item)
-                prefix = "▾  " if is_sub_act else "   ›  "
-                if st.button(
-                    f"{prefix}{s_item}",
-                    key=f"sub_btn_{mod_key}_{s_item}",
-                    type="primary" if is_sub_act else "secondary",
-                    use_container_width=True,
-                ):
-                    clear_drilldown()
-                    st.session_state.active_sub = s_item
-                    st.rerun()
+    if is_active and has_subs:
+        subs = sub_menus[mod_key]
+        if st.session_state.get("active_sub") not in subs:
+            st.session_state.active_sub = subs[0]
+        for s_item in subs:
+            is_sub_act = (st.session_state.active_sub == s_item)
+            prefix = "      •  " if is_sub_act else "      ›  "
+            if st.button(
+                f"{prefix}{s_item}",
+                key=f"sub_btn_{mod_key}_{s_item}",
+                type="primary" if is_sub_act else "secondary",
+                use_container_width=True,
+            ):
+                clear_drilldown()
+                st.session_state.active_sub = s_item
+                st.rerun()
 
 selected_module = st.session_state.active_module
 active_sub = st.session_state.get("active_sub", "")
