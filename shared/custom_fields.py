@@ -2,6 +2,7 @@ from datetime import date, datetime, timezone
 import re
 import streamlit as st
 from shared.db import get_supabase
+from shared.form_grid import form_row_2col, field_label
 
 ENTITY_LABELS = {
     "projects": "Projects & SOW Master",
@@ -41,7 +42,7 @@ def get_custom_fields(sb, tenant_id: str, target_entity: str, active_only: bool 
 
 
 def render_custom_field_inputs(sb, tenant_id: str, target_entity: str, existing_data: dict | None = None, key_prefix: str = "cf") -> tuple[dict, list[str]]:
-    """Renders frontend inputs for all active custom fields marked show_in_form=True. Returns (values_dict, missing_required_labels)."""
+    """Renders ERP inline-label 2-column inputs for active custom fields marked show_in_form=True."""
     fields = [f for f in get_custom_fields(sb, tenant_id, target_entity, active_only=True) if f.get("show_in_form", True)]
     if not fields:
         return dict(existing_data or {}), []
@@ -50,36 +51,35 @@ def render_custom_field_inputs(sb, tenant_id: str, target_entity: str, existing_
     existing = dict(existing_data or {})
     out_data = dict(existing)
     missing_req = []
-    cols = st.columns(2)
 
-    for idx, f in enumerate(fields):
-        col = cols[idx % 2]
-        fkey = f["field_key"]
-        flabel = f["field_label"] + (" *" if f.get("is_required") else "")
-        ftype = f.get("field_type", "Text")
-        cur_val = existing.get(fkey)
-        wkey = f"{key_prefix}_{target_entity}_{fkey}"
+    for i in range(0, len(fields), 2):
+        l1, inp1, l2, inp2 = form_row_2col()
+        for slot_lbl, slot_inp, f in [(l1, inp1, fields[i]), (l2, inp2, fields[i + 1] if i + 1 < len(fields) else None)]:
+            if f is None:
+                continue
+            fkey = f["field_key"]
+            flabel = f["field_label"] + (" *" if f.get("is_required") else "")
+            ftype = f.get("field_type", "Text")
+            cur_val = existing.get(fkey)
+            wkey = f"{key_prefix}_{target_entity}_{fkey}"
+            field_label(slot_lbl, flabel)
 
-        if ftype == "Number":
-            val = col.number_input(flabel, value=float(cur_val) if cur_val is not None else 0.0, key=wkey)
-            out_data[fkey] = val
-        elif ftype == "Date":
-            def_d = date.fromisoformat(str(cur_val)[:10]) if cur_val else date.today()
-            val = col.date_input(flabel, value=def_d, key=wkey)
-            out_data[fkey] = str(val)
-        elif ftype == "Dropdown":
-            opts = [o.strip() for o in str(f.get("dropdown_options") or "").split(",") if o.strip()] or ["Option 1"]
-            def_idx = opts.index(cur_val) if cur_val in opts else 0
-            val = col.selectbox(flabel, opts, index=def_idx, key=wkey)
-            out_data[fkey] = val
-        elif ftype == "Checkbox":
-            val = col.checkbox(flabel, value=bool(cur_val), key=wkey)
-            out_data[fkey] = val
-        else:
-            val = col.text_input(flabel, value=str(cur_val or ""), key=wkey)
-            out_data[fkey] = val.strip()
-            if f.get("is_required") and not val.strip():
-                missing_req.append(f["field_label"])
+            if ftype == "Number":
+                out_data[fkey] = slot_inp.number_input(flabel, value=float(cur_val) if cur_val is not None else 0.0, key=wkey, label_visibility="collapsed")
+            elif ftype == "Date":
+                def_d = date.fromisoformat(str(cur_val)[:10]) if cur_val else date.today()
+                out_data[fkey] = str(slot_inp.date_input(flabel, value=def_d, key=wkey, label_visibility="collapsed"))
+            elif ftype == "Dropdown":
+                opts = [o.strip() for o in str(f.get("dropdown_options") or "").split(",") if o.strip()] or ["Option 1"]
+                def_idx = opts.index(cur_val) if cur_val in opts else 0
+                out_data[fkey] = slot_inp.selectbox(flabel, opts, index=def_idx, key=wkey, label_visibility="collapsed")
+            elif ftype == "Checkbox":
+                out_data[fkey] = slot_inp.checkbox("Enabled", value=bool(cur_val), key=wkey)
+            else:
+                val = slot_inp.text_input(flabel, value=str(cur_val or ""), key=wkey, label_visibility="collapsed")
+                out_data[fkey] = val.strip()
+                if f.get("is_required") and not val.strip():
+                    missing_req.append(f["field_label"])
 
     return out_data, missing_req
 
