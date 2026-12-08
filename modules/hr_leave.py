@@ -4,6 +4,7 @@ import streamlit as st
 from shared.db import get_supabase, ensure_global_allocation
 from shared.custom_fields import render_custom_field_inputs, flatten_custom_columns, log_audit_event
 from modules.governance_ops import is_date_in_locked_period
+from shared.form_grid import form_row_2col, field_label
 
 
 def _get_holiday_dates(sb, tenant_id: str, location: str = "All Locations") -> set[date]:
@@ -113,12 +114,22 @@ def _render_leave_hub(sb, tenant_id: str, current_user: dict, can_approve_leave:
     with st.expander("➕ Apply for Leave / Out-of-Office", expanded=True):
         with st.form("apply_leave_form", clear_on_submit=True):
             l_types = [b["leave_type"] for b in bals] or ["Earned Leave (PTO)", "Sick Leave", "Casual Leave", "Loss of Pay (Unpaid)"]
-            c1, c2, c3, c4 = st.columns([2, 1.3, 1.3, 1.4])
-            sel_type = c1.selectbox("Leave Type *", l_types)
-            s_dt = c2.date_input("Start Date *", value=date.today() + timedelta(days=1))
-            e_dt = c3.date_input("End Date *", value=date.today() + timedelta(days=1))
-            portion = c4.selectbox("Day Portion", ["Full Day", "First Half", "Second Half"])
-            reason = st.text_input("Reason / Handover Coverage Notes *", placeholder="e.g., Family travel — Priya K covering client standup")
+            l1, i1, l2, i2 = form_row_2col()
+            field_label(l1, "Leave Type *")
+            sel_type = i1.selectbox("Leave Type", l_types, label_visibility="collapsed")
+            field_label(l2, "Day Portion *")
+            portion = i2.selectbox("Day Portion", ["Full Day", "First Half", "Second Half"], label_visibility="collapsed")
+
+            l3, i3, l4, i4 = form_row_2col()
+            field_label(l3, "Start Date *")
+            s_dt = i3.date_input("Start Date", value=date.today() + timedelta(days=1), label_visibility="collapsed")
+            field_label(l4, "End Date *")
+            e_dt = i4.date_input("End Date", value=date.today() + timedelta(days=1), label_visibility="collapsed")
+
+            l5, i5, _, _ = form_row_2col()
+            field_label(l5, "Reason / Handover *")
+            reason = i5.text_input("Reason", placeholder="e.g., Family travel — Priya K covering standup", label_visibility="collapsed")
+
 
             if st.form_submit_button("📤 Submit Leave Request", type="primary"):
                 locked, lock_lbl = is_date_in_locked_period(sb, tenant_id, s_dt)
@@ -214,21 +225,31 @@ def _render_hr_profiles_and_holidays(sb, tenant_id: str, actor_id: str, can_mana
                 sel_u = u_opts[st.selectbox("Select Employee", list(u_opts.keys()), key="hr_prof_sel")]
                 cur_p = profs.get(sel_u["login_id"], {})
                 with st.form("save_hr_profile_form"):
-                    c1, c2, c3 = st.columns(3)
-                    emp_code = c1.text_input("Employee Code", value=str(cur_p.get("emp_code") or ""))
-                    desig = c2.text_input("Designation", value=str(cur_p.get("designation") or "Consultant"))
-                    dept = c3.text_input("Department / Practice", value=str(cur_p.get("department") or "Delivery"))
+                    l1, i1, l2, i2 = form_row_2col()
+                    field_label(l1, "Employee Code")
+                    emp_code = i1.text_input("Employee Code", value=str(cur_p.get("emp_code") or ""), label_visibility="collapsed")
+                    field_label(l2, "Designation")
+                    desig = i2.text_input("Designation", value=str(cur_p.get("designation") or "Consultant"), label_visibility="collapsed")
 
-                    c4, c5, c6 = st.columns(3)
+                    l3, i3, l4, i4 = form_row_2col()
+                    field_label(l3, "Department")
+                    dept = i3.text_input("Department", value=str(cur_p.get("department") or "Delivery"), label_visibility="collapsed")
+                    field_label(l4, "Employment Type")
                     emp_types = ["Full-Time FTE", "C2C Contractor", "Fixed-Term Intern", "Part-Time"]
-                    e_type = c4.selectbox("Employment Type", emp_types, index=emp_types.index(cur_p["employment_type"]) if cur_p.get("employment_type") in emp_types else 0)
-                    loc = c5.text_input("Work Location", value=str(cur_p.get("work_location") or "Hyderabad - India"))
-                    prob_opts = ["Confirmed", "Probation"]
-                    prob = c6.selectbox("Probation Status", prob_opts, index=prob_opts.index(cur_p["probation_status"]) if cur_p.get("probation_status") in prob_opts else 0)
+                    e_type = i4.selectbox("Employment Type", emp_types, index=emp_types.index(cur_p["employment_type"]) if cur_p.get("employment_type") in emp_types else 0, label_visibility="collapsed")
 
-                    c7, c8 = st.columns(2)
-                    doj = c7.date_input("Date of Joining", value=date.fromisoformat(str(cur_p["date_of_joining"])[:10]) if cur_p.get("date_of_joining") else date.today())
-                    emg = c8.text_input("Emergency Contact", value=str(cur_p.get("emergency_contact") or ""))
+                    l5, i5, l6, i6 = form_row_2col()
+                    field_label(l5, "Work Location")
+                    loc = i5.text_input("Work Location", value=str(cur_p.get("work_location") or "Hyderabad - India"), label_visibility="collapsed")
+                    field_label(l6, "Probation Status")
+                    prob_opts = ["Confirmed", "Probation"]
+                    prob = i6.selectbox("Probation Status", prob_opts, index=prob_opts.index(cur_p["probation_status"]) if cur_p.get("probation_status") in prob_opts else 0, label_visibility="collapsed")
+
+                    l7, i7, l8, i8 = form_row_2col()
+                    field_label(l7, "Date of Joining")
+                    doj = i7.date_input("Date of Joining", value=date.fromisoformat(str(cur_p["date_of_joining"])[:10]) if cur_p.get("date_of_joining") else date.today(), label_visibility="collapsed")
+                    field_label(l8, "Emergency Contact")
+                    emg = i8.text_input("Emergency Contact", value=str(cur_p.get("emergency_contact") or ""), label_visibility="collapsed")
 
                     perms_now = st.session_state.get("active_permissions") or {}
                     role_now = (st.session_state.get("auth_user") or {}).get("role", "")
@@ -239,14 +260,22 @@ def _render_hr_profiles_and_holidays(sb, tenant_id: str, actor_id: str, can_mana
                     c_curr = str(cur_p.get("cost_currency") or "INR")
                     if can_view_comp:
                         st.markdown("##### 🔒 Confidential Compensation & Loaded Cost Rate")
-                        sc1, sc2, sc3, sc4 = st.columns(4)
-                        c_curr = sc1.selectbox("Cost Currency", ["INR", "USD", "GBP", "EUR", "AED"], index=["INR", "USD", "GBP", "EUR", "AED"].index(c_curr) if c_curr in ["INR", "USD", "GBP", "EUR", "AED"] else 0)
-                        ctc_val = sc2.number_input("Annual CTC / Base Cost", min_value=0.0, value=ctc_val, step=50000.0)
-                        mult_val = sc3.number_input("Overhead Multiplier", min_value=1.0, max_value=2.5, value=mult_val, step=0.05)
-                        std_hrs = sc4.number_input("Annual Capacity Hrs", min_value=500.0, value=std_hrs, step=40.0)
+                        sc1, si1, sc2, si2 = form_row_2col()
+                        field_label(sc1, "Cost Currency")
+                        c_curr = si1.selectbox("Cost Currency", ["INR", "USD", "GBP", "EUR", "AED"], index=["INR", "USD", "GBP", "EUR", "AED"].index(c_curr) if c_curr in ["INR", "USD", "GBP", "EUR", "AED"] else 0, label_visibility="collapsed")
+                        field_label(sc2, "Annual CTC")
+                        ctc_val = si2.number_input("Annual CTC", min_value=0.0, value=ctc_val, step=50000.0, label_visibility="collapsed")
+
+                        sc3, si3, sc4, si4 = form_row_2col()
+                        field_label(sc3, "Overhead Multiplier")
+                        mult_val = si3.number_input("Overhead Multiplier", min_value=1.0, max_value=2.5, value=mult_val, step=0.05, label_visibility="collapsed")
+                        field_label(sc4, "Annual Capacity Hrs")
+                        std_hrs = si4.number_input("Annual Capacity Hrs", min_value=500.0, value=std_hrs, step=40.0, label_visibility="collapsed")
+
                     loaded_hr = round((ctc_val * mult_val) / std_hrs, 2) if std_hrs > 0 else 0.0
                     if can_view_comp:
                         st.caption(f"💡 Auto-Calculated Loaded Cost Rate: **{c_curr} {loaded_hr:,.2f} / hr** (Automatically synced to Project Allocations & P&L)")
+
 
                     
                     cf_vals, missing_cf = render_custom_field_inputs(sb, tenant_id, "employee_profiles", cur_p.get("custom_data"), key_prefix="hr_cf")
@@ -291,10 +320,16 @@ def _render_hr_profiles_and_holidays(sb, tenant_id: str, actor_id: str, can_mana
         st.subheader("🗓️ Organization & Regional Holiday Calendar")
         if can_manage_hr:
             with st.form("add_holiday_form", clear_on_submit=True):
-                h1, h2, h3 = st.columns([1.3, 2.2, 1.5])
-                h_dt = h1.date_input("Holiday Date *")
-                h_nm = h2.text_input("Holiday Name *", placeholder="e.g., Sankranti / Republic Day / Diwali")
-                h_loc = h3.text_input("Work Location", value="All Locations")
+                l1, i1, l2, i2 = form_row_2col()
+                field_label(l1, "Holiday Date *")
+                h_dt = i1.date_input("Holiday Date", label_visibility="collapsed")
+                field_label(l2, "Holiday Name *")
+                h_nm = i2.text_input("Holiday Name", placeholder="e.g., Sankranti / Republic Day / Diwali", label_visibility="collapsed")
+
+                l3, i3, _, _ = form_row_2col()
+                field_label(l3, "Work Location")
+                h_loc = i3.text_input("Work Location", value="All Locations", label_visibility="collapsed")
+
                 if st.form_submit_button("➕ Add Holiday", type="primary") and h_nm.strip():
                     sb.table("ll_holidays").upsert({
                         "tenant_id": tenant_id, "holiday_date": str(h_dt),
