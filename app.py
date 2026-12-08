@@ -448,36 +448,36 @@ with st.sidebar:
 
     st.divider()
     for mod_key in allowed_modules:
-    has_subs = mod_key in sub_menus and len(sub_menus[mod_key]) > 1
-    is_active = (st.session_state.active_module == mod_key)
-    caret = ("▾ " if is_active else "▸ ") if has_subs else ""
-    if st.button(
-        f"{caret}{MODULE_REGISTRY[mod_key]['label']}",
-        key=f"nav_btn_{mod_key}",
-        type="primary" if (is_active and not has_subs) else "secondary",
-        use_container_width=True,
-    ):
-        clear_drilldown()
-        st.session_state.active_module = mod_key
-        st.session_state.active_sub = sub_menus.get(mod_key, [None])[0]
-        st.rerun()
-
-    if is_active and has_subs:
-        subs = sub_menus[mod_key]
-        if st.session_state.get("active_sub") not in subs:
-            st.session_state.active_sub = subs[0]
-        for s_item in subs:
-            is_sub_act = (st.session_state.active_sub == s_item)
-            prefix = "      •  " if is_sub_act else "      ›  "
-            if st.button(
-                f"{prefix}{s_item}",
-                key=f"sub_btn_{mod_key}_{s_item}",
-                type="primary" if is_sub_act else "secondary",
-                use_container_width=True,
-            ):
-                clear_drilldown()
-                st.session_state.active_sub = s_item
-                st.rerun()
+        has_subs = mod_key in sub_menus and len(sub_menus[mod_key]) > 1
+        is_active = (st.session_state.active_module == mod_key)
+        caret = ("▾ " if is_active else "▸ ") if has_subs else ""
+        if st.button(
+            f"{caret}{MODULE_REGISTRY[mod_key]['label']}",
+            key=f"nav_btn_{mod_key}",
+            type="primary" if (is_active and not has_subs) else "secondary",
+            use_container_width=True,
+        ):
+            clear_drilldown()
+            st.session_state.active_module = mod_key
+            st.session_state.active_sub = sub_menus.get(mod_key, [None])[0]
+            st.rerun()
+    
+        if is_active and has_subs:
+            subs = sub_menus[mod_key]
+            if st.session_state.get("active_sub") not in subs:
+                st.session_state.active_sub = subs[0]
+            for s_item in subs:
+                is_sub_act = (st.session_state.active_sub == s_item)
+                prefix = "      •  " if is_sub_act else "      ›  "
+                if st.button(
+                    f"{prefix}{s_item}",
+                    key=f"sub_btn_{mod_key}_{s_item}",
+                    type="primary" if is_sub_act else "secondary",
+                    use_container_width=True,
+                ):
+                    clear_drilldown()
+                    st.session_state.active_sub = s_item
+                    st.rerun()
 
 selected_module = st.session_state.active_module
 active_sub = st.session_state.get("active_sub", "")
