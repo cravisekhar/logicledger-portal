@@ -46,6 +46,7 @@ PERMISSION_REGISTRY = {
     "can_view_reports": "Access Analytics, Utilization & Bench Reports",
     "can_manage_hr": "Manage Employee HR Profiles, Leave Policies & Holidays",
     "can_view_hr_reports": "View HR Leave Balances, OOO & Payroll LOP Reports",
+    "can_view_compensation": "View & Edit Confidential Employee CTC & Loaded Cost Rates",
 
 
 }
