@@ -437,6 +437,7 @@ with st.sidebar:
             type="primary" if is_active else "secondary",
             use_container_width=True,
         ):
+            clear_drilldown()
             st.session_state.active_module = mod_key
             st.session_state.active_sub = sub_menus.get(mod_key, [None])[0]
             st.rerun()
