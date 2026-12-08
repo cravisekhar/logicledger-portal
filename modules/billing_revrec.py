@@ -241,34 +241,90 @@ def _render_run_billing(sb, tenant_id: str, actor_id: str, seller: dict):
 
 
 def _render_invoice_ledger(sb, tenant_id: str, actor_id: str, seller: dict):
-    st.subheader("📄 Invoices, PDF Downloads & Credit Notes")
+    from shared.mailer import send_invoice_email
+    from shared.custom_fields import log_audit_event
+
+    st.subheader("📄 Invoices, AR Aging & Client PDF Dispatch")
     invoices = sb.table("ll_invoices").select("*, ll_projects(project_code, project_name, billing_model)").order("created_at", desc=True).execute().data or []
     invoices = [i for i in invoices if (i.get("tenant_id") or "TENANT-DEFAULT") == tenant_id]
     if not invoices:
         st.info("No invoices generated yet.")
         return
 
-    df_inv = pd.DataFrame([{
-        "Doc #": i["invoice_number"], "Type": i["doc_type"], "Client": i["client_name"],
-        "Project": (i.get("ll_projects") or {}).get("project_code", ""),
-        "Date": str(i["invoice_date"])[:10], "Currency": i["currency"],
-        "Total": float(i["total_amount"]), "Paid": float(i["amount_paid"]), "Status": i["status"]
-    } for i in invoices])
-    st.dataframe(df_inv, use_container_width=True, hide_index=True)
+    # Accounts Receivable (AR) Aging Calculation
+    today = date.today()
+    b_curr, b_30, b_60, b_90 = 0.0, 0.0, 0.0, 0.0
+    inv_rows = []
+    for i in invoices:
+        bal = max(0.0, float(i["total_amount"]) - float(i["amount_paid"])) if i["doc_type"] == "Invoice" and i["status"] not in ("Paid", "Cancelled") else 0.0
+        due_str = str(i.get("due_date") or i["invoice_date"])[:10]
+        days_past = (today - date.fromisoformat(due_str)).days if bal > 0 else 0
+        if bal > 0:
+            if days_past <= 0:
+                b_curr += bal
+                aging = "🟢 Current"
+            elif days_past <= 30:
+                b_30 += bal
+                aging = f"🟡 {days_past}d Overdue"
+            elif days_past <= 60:
+                b_60 += bal
+                aging = f"🟠 {days_past}d Overdue"
+            else:
+                b_90 += bal
+                aging = f"🔴 {days_past}d Overdue"
+        else:
+            aging = "✅ Settled" if i["status"] == "Paid" else "—"
 
-    sel_num = st.selectbox("Select Document for PDF, Payment or Credit Note", [i["invoice_number"] for i in invoices])
+        inv_rows.append({
+            "Doc #": i["invoice_number"], "Type": i["doc_type"], "Client": i["client_name"],
+            "Project": (i.get("ll_projects") or {}).get("project_code", ""),
+            "Date": str(i["invoice_date"])[:10], "Due Date": due_str, "Currency": i["currency"],
+            "Total": float(i["total_amount"]), "Balance Due": bal, "Status": i["status"], "AR Aging": aging,
+        })
+
+    a1, a2, a3, a4 = st.columns(4)
+    a1.metric("Current (Not Due)", f"{b_curr:,.0f}")
+    a2.metric("1–30 Days Overdue", f"{b_30:,.0f}")
+    a3.metric("31–60 Days Overdue", f"{b_60:,.0f}")
+    a4.metric("60+ Days Overdue", f"{b_90:,.0f}")
+
+    st.dataframe(pd.DataFrame(inv_rows), use_container_width=True, hide_index=True)
+
+    sel_num = st.selectbox("Select Document for PDF, Email Dispatch, Payment or Credit Note", [i["invoice_number"] for i in invoices])
     cur_inv = next(i for i in invoices if i["invoice_number"] == sel_num)
     from shared.drilldown_hub import open_entity
     if st.button(f"🔍 Open Full 360° View for {cur_inv['invoice_number']} →", key=f"inv_360_{cur_inv['invoice_id']}"):
         open_entity("invoice", cur_inv["invoice_id"], cur_inv["invoice_number"])
 
     inv_lines = sb.table("ll_invoice_lines").select("*").eq("invoice_id", cur_inv["invoice_id"]).execute().data or []
+    pdf_bytes = generate_invoice_pdf_bytes(cur_inv, inv_lines, seller, cur_inv.get("ll_projects") or {})
 
-    col_pdf, col_pay, col_cn = st.columns([1.2, 1.4, 1.4])
+    col_pdf, col_mail, col_pay, col_cn = st.columns([1.1, 1.3, 1.3, 1.3])
     with col_pdf:
-        pdf_bytes = generate_invoice_pdf_bytes(cur_inv, inv_lines, seller, cur_inv.get("ll_projects") or {})
-        st.download_button(f"⬇️ Download {cur_inv['invoice_number']}.pdf", data=pdf_bytes,
+        st.download_button(f"⬇️ Download PDF", data=pdf_bytes,
                            file_name=f"{cur_inv['invoice_number']}.pdf", mime="application/pdf", type="primary", use_container_width=True)
+    with col_mail:
+        with st.expander("📧 Email PDF to Client"):
+            client_users = [u for u in (sb.table("ll_users").select("email, client_name").eq("role", "client").execute().data or [])
+                            if str(u.get("client_name") or "").strip().lower() == str(cur_inv["client_name"]).strip().lower()]
+            def_email = client_users[0].get("email", "") if client_users else ""
+            to_addr = st.text_input("Client Billing Email *", value=def_email, key=f"mail_to_{cur_inv['invoice_id']}")
+            if st.button("Send Invoice PDF", key=f"btn_mail_{cur_inv['invoice_id']}", type="primary"):
+                ok, msg = send_invoice_email(
+                    to_addr.strip(), cur_inv["client_name"], cur_inv["invoice_number"],
+                    f"{cur_inv['currency']} {float(cur_inv['total_amount']):,.2f}",
+                    str(cur_inv.get("due_date") or cur_inv["invoice_date"])[:10],
+                    pdf_bytes, seller.get("legal_name", "LogicLedger Systems"),
+                )
+                if ok:
+                    if cur_inv["status"] == "Issued":
+                        sb.table("ll_invoices").update({"status": "Sent"}).eq("invoice_id", cur_inv["invoice_id"]).execute()
+                    log_audit_event(tenant_id, actor_id, "Billing", "UPDATE", cur_inv["invoice_number"], f"Emailed PDF invoice to {to_addr.strip()}")
+                    st.success(msg)
+                    st.rerun()
+                else:
+                    st.error(msg)
+
     with col_pay:
         if cur_inv["doc_type"] == "Invoice" and cur_inv["status"] not in ("Paid", "Cancelled"):
             with st.expander("💰 Record Payment Received"):
