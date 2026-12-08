@@ -148,6 +148,9 @@ def render_resource_allocations(actor_login_id: str, tenant_id: str, can_allocat
                                 if x["employee_login_id"] == emp_id and x["project_id"] != pid
                                 and str(x.get("end_date") or "2099-12-31")[:10] >= str(a_start)
                             )
+                            if not can_view_comp or float(cost_rate) == 0.0:
+                                 cost_rate = hr_cost_map.get(emp_id, float(cost_rate))
+
                             payload = {
                                 "tenant_id": tenant_id, "project_id": pid, "employee_login_id": emp_id,
                                 "project_role": proj_role, "allocation_pct": float(alloc_pct),
