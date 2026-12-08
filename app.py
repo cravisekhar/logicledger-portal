@@ -338,14 +338,21 @@ if st.session_state.auth_user is None:
                         st.error("Invalid Login ID or Password. Please try again.")
                         st.divider()
                         st.caption("Evaluating LogicLedger? Launch an instant sandbox session:")
-                        if st.button("🚀 Launch 1-Click Enterprise Demo (Admin Sandbox)", use_container_width=True, key="demo_login_btn"):
-                            st.session_state.logged_out = False
-                            st.session_state.auth_user = {
-                                "role": "admin", "login_id": "demo.admin@logicledgersystems.com",
-                                "display_name": "Demo Controller (Sandbox)", "tenant_id": "TENANT-DEFAULT",
-                                "timesheet_enabled": True, "must_reset": False,
-                            }
-                            st.rerun()
+            if st.button("🚀 Launch 1-Click Enterprise Demo (Admin Sandbox)", use_container_width=True, key="demo_login_btn"):
+                from shared.demo_seeder import ensure_demo_sandbox_seeded, DEMO_TENANT_ID
+                with st.spinner("Preparing live enterprise sandbox..."):
+                    ensure_demo_sandbox_seeded(force_reset=False)
+                st.session_state.logged_out = False
+                st.session_state.active_tenant_id = DEMO_TENANT_ID
+                st.session_state.auth_user = {
+                    "role": "admin", "login_id": "demo.admin@logicledgersystems.com",
+                    "display_name": "Demo Controller (Sandbox)", "tenant_id": DEMO_TENANT_ID,
+                    "timesheet_enabled": True, "must_reset": False,
+                }
+                tok = make_token("admin", "demo.admin@logicledgersystems.com")
+                st.query_params["sid"] = tok
+                cookie_manager.set("ll_session", tok, max_age=7*24*3600, key="set_ll_demo")
+                st.rerun()
 
 
         with tab_forgot:
