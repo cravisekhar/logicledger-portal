@@ -246,16 +246,15 @@ if "cookie_checked" not in st.session_state:
     st.session_state.cookie_checked = False
 
 if st.session_state.auth_user is None and not st.session_state.logged_out:
-    cookies = cookie_manager.get_all()
-    if not st.session_state.cookie_checked and not cookies:
-        st.session_state.cookie_checked = True
-        with st.spinner("Restoring your LogicLedger workspace..."):
-            time.sleep(0.35)
-        st.rerun()
-    saved_cookie = cookies.get("ll_session") if isinstance(cookies, dict) else None
-    restored = verify_token(saved_cookie)
+    qp_token = st.query_params.get("sid")
+    restored = verify_token(qp_token) if qp_token else None
+    if not restored:
+        cookies = cookie_manager.get_all()
+        saved_cookie = cookies.get("ll_session") if isinstance(cookies, dict) else None
+        restored = verify_token(saved_cookie)
     if restored:
         st.session_state.auth_user = restored
+        st.query_params["sid"] = make_token(restored["role"], restored["login_id"])
         st.rerun()
 
 
@@ -292,6 +291,10 @@ if st.session_state.auth_user is None:
                     if matched:
                         st.session_state.logged_out = False
                         st.session_state.auth_user = matched
+                        tok = make_token(matched["role"], matched["login_id"])
+                        st.query_params["sid"] = tok
+                        cookie_manager.set("ll_session", tok, max_age=7*24*3600)
+
                         cookie_manager.set("ll_session", make_token(matched["role"], matched["login_id"]), max_age=7*24*3600)
                         time.sleep(0.35)
                         st.rerun()
@@ -493,6 +496,8 @@ with prof_col:
         if st.button("🚪 Logout", type="secondary", use_container_width=True, key="nav_logout_btn"):
             st.session_state.logged_out = True
             st.session_state.auth_user = None
+            st.query_params.clear()
+            
             cookie_manager.set("ll_session", "", max_age=0)
             time.sleep(0.35)
             st.rerun()
