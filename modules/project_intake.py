@@ -117,6 +117,7 @@ def render_pm_project_request(pm_login_id: str):
                         "billing_model": billing_model, "start_date": str(start_date), "end_date": str(end_date),
                         "contract_value": contract_value, "currency": currency, "cap_hours": cap_hours,
                         "contract_file_path": stored_path, "pm_notes": pm_notes.strip(), "status": "Pending Approval"
+                        "tenant_id": tenant_id, "custom_data": cf_vals
                     }).execute()
                     st.success(f"Project '{project_name}' ({clean_code}) submitted! Awaiting Admin verification.")
                     st.session_state.pop("ai_sow_prefill", None)
