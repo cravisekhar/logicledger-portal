@@ -2,7 +2,7 @@ from datetime import date, datetime, timezone
 import pandas as pd
 import streamlit as st
 from shared.db import get_supabase
-
+from shared.form_grid import form_row_2col, field_label
 
 def get_tenant_lookups(sb, tenant_id: str, category: str, active_only: bool = True) -> list[dict]:
     """Fetches tenant-configurable dropdown values from ll_master_lookups."""
@@ -110,31 +110,47 @@ def render_resource_allocations(actor_login_id: str, tenant_id: str, can_allocat
                     p_opts = {f"{p['project_code']} — {p['project_name']} ({p['client_name']})": p for p in projects}
                     u_opts = {f"{u.get('full_name') or u['login_id']} ({u['login_id']} | {u.get('role')})": u for u in users}
 
-                    c1, c2, c3 = st.columns([2, 2, 1.5])
-                    sel_p = p_opts[c1.selectbox("Target Project *", list(p_opts.keys()))]
-                    sel_u = u_opts[c2.selectbox("Employee / Resource *", list(u_opts.keys()))]
-                    proj_role = c3.selectbox("Project Role *", roles_list)
+                    l1, i1, l2, i2 = form_row_2col()
+                    field_label(l1, "Target Project *")
+                    sel_p = p_opts[i1.selectbox("Target Project", list(p_opts.keys()), label_visibility="collapsed")]
+                    field_label(l2, "Employee *")
+                    sel_u = u_opts[i2.selectbox("Employee", list(u_opts.keys()), label_visibility="collapsed")]
 
-                    c4, c5, c6, c7 = st.columns(4)
-                    alloc_pct = c4.number_input("Allocation % *", min_value=5.0, max_value=100.0, value=100.0, step=5.0)
-                    bill_type_lbl = c5.selectbox("Resource Billability *", list(bill_type_map.keys()))
-                    booking_st = c6.selectbox("Booking Status *", status_list)
+                    l3, i3, l4, i4 = form_row_2col()
+                    field_label(l3, "Project Role *")
+                    proj_role = i3.selectbox("Project Role", roles_list, label_visibility="collapsed")
+                    field_label(l4, "Allocation % *")
+                    alloc_pct = i4.number_input("Allocation %", min_value=5.0, max_value=100.0, value=100.0, step=5.0, label_visibility="collapsed")
+
+                    l5, i5, l6, i6 = form_row_2col()
+                    field_label(l5, "Billability *")
+                    bill_type_lbl = i5.selectbox("Billability", list(bill_type_map.keys()), label_visibility="collapsed")
+                    field_label(l6, "Booking Status *")
+                    booking_st = i6.selectbox("Booking Status", status_list, label_visibility="collapsed")
+
                     curr = sel_p.get("currency", "INR")
-                    bill_rate = c7.number_input(f"Bill Rate/Hr ({curr})", min_value=0.0, value=2500.0, step=100.0)
-
-                    c8, c9, c10 = st.columns(3)
-                    p_start = date.fromisoformat(str(sel_p.get("start_date") or date.today())[:10])
-                    p_end = date.fromisoformat(str(sel_p.get("end_date") or date.today())[:10])
-                    a_start = c8.date_input("Allocation Start Date *", value=max(p_start, date.today()))
-                    a_end = c9.date_input("Allocation End Date *", value=max(p_end, a_start))
+                    l7, i7, l8, i8 = form_row_2col()
+                    field_label(l7, f"Bill Rate ({curr})")
+                    bill_rate = i7.number_input("Bill Rate", min_value=0.0, value=2500.0, step=100.0, label_visibility="collapsed")
+                    field_label(l8, f"Cost Rate ({curr})")
                     auto_cost = hr_cost_map.get(sel_u["login_id"], 0.0)
                     if can_view_comp:
-                        cost_rate = c10.number_input(f"Internal Cost Rate/Hr ({curr})", min_value=0.0, value=auto_cost, step=50.0)
+                        cost_rate = i8.number_input("Cost Rate", min_value=0.0, value=auto_cost, step=50.0, label_visibility="collapsed")
                     else:
-                        c10.info("🔒 Cost Rate: Auto-linked from HR")
+                        i8.info("🔒 Auto-linked from HR")
                         cost_rate = auto_cost
 
-                    notes = st.text_input("Staffing Notes / Deliverable Scope", placeholder="Optional allocation remarks")
+                    p_start = date.fromisoformat(str(sel_p.get("start_date") or date.today())[:10])
+                    p_end = date.fromisoformat(str(sel_p.get("end_date") or date.today())[:10])
+                    l9, i9, l10, i10 = form_row_2col()
+                    field_label(l9, "Start Date *")
+                    a_start = i9.date_input("Start Date", value=max(p_start, date.today()), label_visibility="collapsed")
+                    field_label(l10, "End Date *")
+                    a_end = i10.date_input("End Date", value=max(p_end, a_start), label_visibility="collapsed")
+
+                    l11, i11, _, _ = form_row_2col()
+                    field_label(l11, "Staffing Notes")
+                    notes = i11.text_input("Staffing Notes", placeholder="Optional allocation remarks", label_visibility="collapsed")
 
                     if st.form_submit_button("✅ Save Resource Allocation", type="primary"):
                         if a_end < a_start:
