@@ -262,13 +262,20 @@ def _render_rate_card_history(sb, tenant_id: str, actor_id: str, can_approve: bo
         st.info("No rate history records yet.")
 
 
-def render_sow_governance(actor_login_id: str, can_approve: bool):
+def render_sow_governance(actor_login_id: str, can_approve: bool, sub_view: str | None = None):
     sb = get_supabase()
     tenant_id = st.session_state.get("active_tenant_id") or "TENANT-DEFAULT"
-    t_cr, t_po, t_rate = st.tabs(["📝 Change Requests (CRs)", "🚨 PO & Burn Alerts", "📈 Rate Card History"])
-    with t_cr:
+    if sub_view == "📝 Change Requests":
         _render_change_requests(sb, tenant_id, actor_login_id, can_approve)
-    with t_po:
+    elif sub_view == "🚨 PO & Burn Alerts":
         _render_po_and_burn_monitor(sb, tenant_id, can_approve)
-    with t_rate:
+    elif sub_view == "📈 Rate Card History":
         _render_rate_card_history(sb, tenant_id, actor_login_id, can_approve)
+    else:
+        t_cr, t_po, t_rate = st.tabs(["📝 Change Requests (CRs)", "🚨 PO & Burn Alerts", "📈 Rate Card History"])
+        with t_cr:
+            _render_change_requests(sb, tenant_id, actor_login_id, can_approve)
+        with t_po:
+            _render_po_and_burn_monitor(sb, tenant_id, can_approve)
+        with t_rate:
+            _render_rate_card_history(sb, tenant_id, actor_login_id, can_approve)
