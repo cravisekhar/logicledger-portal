@@ -68,6 +68,7 @@ def render_master_lookup_manager(sb, tenant_id: str, actor_login_id: str, can_ma
                 st.rerun()
 def render_resource_allocations(actor_login_id: str, tenant_id: str, can_allocate: bool, can_manage_master: bool = False):
     """Enterprise Resource Allocation Manager (Projects -> Resource Allocations)."""
+    hr_cost_map = {p["login_id"]: float(p.get("loaded_hourly_cost") or 0.0) for p in (sb.table("ll_employee_profiles").select("login_id, loaded_hourly_cost").eq("tenant_id", tenant_id).execute().data or [])}
     sb = get_supabase()
     st.subheader("👥 Enterprise Resource Allocations & Staffing")
     st.caption("Assign consultants to active projects with Allocation %, Billing Type, Effective Dates, and Bill/Cost Rates.")
@@ -94,6 +95,11 @@ def render_resource_allocations(actor_login_id: str, tenant_id: str, can_allocat
         and ((a.get("ll_projects") or {}).get("tenant_id") or "TENANT-DEFAULT") == tenant_id
     ]
     user_name_map = {u["login_id"]: u.get("full_name") or u["login_id"] for u in users}
+    hr_cost_map = {p["login_id"]: float(p.get("loaded_hourly_cost") or 0.0) for p in (sb.table("ll_employee_profiles").select("login_id, loaded_hourly_cost").eq("tenant_id", tenant_id).execute().data or [])}
+    perms_now = st.session_state.get("active_permissions") or {}
+    role_now = (st.session_state.get("auth_user") or {}).get("role", "")
+    can_view_comp = bool(perms_now.get("can_view_compensation")) or role_now == "super_admin"
+
 
     if can_allocate:
         with st.expander("➕ Allocate / Update Resource Assignment", expanded=True):
@@ -121,7 +127,13 @@ def render_resource_allocations(actor_login_id: str, tenant_id: str, can_allocat
                     p_end = date.fromisoformat(str(sel_p.get("end_date") or date.today())[:10])
                     a_start = c8.date_input("Allocation Start Date *", value=max(p_start, date.today()))
                     a_end = c9.date_input("Allocation End Date *", value=max(p_end, a_start))
-                    cost_rate = c10.number_input(f"Internal Cost Rate/Hr ({curr})", min_value=0.0, value=1200.0, step=100.0)
+                    auto_cost = hr_cost_map.get(sel_u["login_id"], 0.0)
+                    if can_view_comp:
+                        cost_rate = c10.number_input(f"Internal Cost Rate/Hr ({curr})", min_value=0.0, value=auto_cost, step=50.0)
+                    else:
+                        c10.info("🔒 Cost Rate: Auto-linked from HR")
+                        cost_rate = auto_cost
+
                     notes = st.text_input("Staffing Notes / Deliverable Scope", placeholder="Optional allocation remarks")
 
                     if st.form_submit_button("✅ Save Resource Allocation", type="primary"):
@@ -180,7 +192,7 @@ def render_resource_allocations(actor_login_id: str, tenant_id: str, can_allocat
             "Billability": "Billable" if a.get("is_billable_resource", True) else "Non-Billable / Shadow",
             "Status": a.get("booking_status") or "Confirmed",
             "Start Date": str(a.get("start_date") or "")[:10], "End Date": str(a.get("end_date") or "")[:10],
-            "Bill Rate": b_rate, "Cost Rate": c_rate, "Gross Margin %": f"{margin:.1f}%",
+            "Bill Rate": b_rate, "Cost Rate": c_rate if can_view_comp else "🔒 HR Restricted", "Gross Margin %": f"{margin:.1f}%" if can_view_comp else "🔒 HR Restricted",
         })
     st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
 
