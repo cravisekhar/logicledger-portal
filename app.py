@@ -127,6 +127,12 @@ st.markdown("""
     <style>
     [data-testid="stAppDeployButton"] { display: none !important; }
     [data-testid="stToolbar"] { display: none !important; }
+    [data-testid="collapsedControl"], [data-testid="stSidebarCollapsedControl"] {
+        display: flex !important;
+        visibility: visible !important;
+        z-index: 999999 !important;
+    }
+
     [data-testid="stToolbarActions"] { display: none !important; }
     .viewerBadge_container__r5tak, [class*="viewerBadge"] { display: none !important; }
 
@@ -204,8 +210,11 @@ st.markdown("""
         min-height: 32px !important;
     }
     [data-testid="stSidebar"] .stButton > button > div,
+    [data-testid="stSidebar"] .stButton > button [data-testid="stMarkdownContainer"],
     [data-testid="stSidebar"] .stButton > button p {
         width: 100% !important;
+        display: flex !important;
+        justify-content: flex-start !important;
         text-align: left !important;
         font-size: 14px !important;
         font-weight: 500 !important;
@@ -223,6 +232,7 @@ st.markdown("""
         color: #FFFFFF !important;
         font-weight: 700 !important;
     }
+
 
 
     iframe[title="extra_streamlit_components.CookieManager.cookie_manager"] {
@@ -309,9 +319,7 @@ if st.session_state.auth_user is None:
                         st.session_state.auth_user = matched
                         tok = make_token(matched["role"], matched["login_id"])
                         st.query_params["sid"] = tok
-                        cookie_manager.set("ll_session", tok, max_age=7*24*3600)
-
-                        cookie_manager.set("ll_session", make_token(matched["role"], matched["login_id"]), max_age=7*24*3600)
+                        cookie_manager.set("ll_session", tok, max_age=7*24*3600, key="set_ll_login")
                         time.sleep(0.35)
                         st.rerun()
                     else:
@@ -521,7 +529,7 @@ with prof_col:
             st.session_state.auth_user = None
             st.query_params.clear()
             
-            cookie_manager.set("ll_session", "", max_age=0)
+            cookie_manager.set("ll_session", "", max_age=0, key="set_ll_logout")
             time.sleep(0.35)
             st.rerun()
 
