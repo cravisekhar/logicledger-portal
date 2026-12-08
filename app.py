@@ -25,6 +25,7 @@ from shared.custom_fields import render_custom_field_builder
 from modules.hr_leave import render_hr_module, render_hr_reports_only
 from modules.enterprise_ops_p4 import render_capacity_heatmap, render_subcontractor_ledger, render_audit_log_viewer
 from shared.drilldown_hub import render_active_drilldown, clear_drilldown
+from modules.hr_people_ops import render_attendance_and_shifts, render_appreciation_wall
 
 
 
@@ -461,6 +462,7 @@ with st.sidebar:
         ),
         "billing": ["⚡ Unbilled WIP", "📄 Invoices & Credit Notes", "📊 RevRec & Deferred", "💳 Expense Claims & Approvals", "🏛️ Tax & Bank Profile"],
         "admin": ["🔐 Orgs & Roles", "🛡️ Period Lock & Settings", "🧩 Custom Fields", "📜 Audit Trail"],
+        "hr": ["🏖️ Leave & Balances", "🕒 Attendance & Shifts", "🪪 HR Directory & Holidays", "🏆 Appreciations"],
 
     }
 
@@ -634,4 +636,10 @@ elif selected_module == "billing":
         render_billing_revrec(user["login_id"], active_sub)
 
 elif selected_module == "hr":
-    render_hr_module(user, effective_tenant_id, perms)
+    can_manage_hr = bool(perms.get("can_manage_hr")) or user["role"] in ("super_admin", "hr_manager")
+    if active_sub == "🕒 Attendance & Shifts":
+        render_attendance_and_shifts(user, effective_tenant_id, can_manage_hr)
+    elif active_sub == "🏆 Appreciations":
+        render_appreciation_wall(user, effective_tenant_id)
+    else:
+        render_hr_module(user, effective_tenant_id, perms)
