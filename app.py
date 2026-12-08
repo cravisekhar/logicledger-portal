@@ -24,7 +24,7 @@ from modules.resource_allocations import render_resource_allocations, render_all
 from shared.custom_fields import render_custom_field_builder
 from modules.hr_leave import render_hr_module, render_hr_reports_only
 from modules.enterprise_ops_p4 import render_capacity_heatmap, render_subcontractor_ledger, render_audit_log_viewer
-
+from shared.drilldown_hub import render_active_drilldown, clear_drilldown
 
 
 
@@ -404,9 +404,10 @@ with st.sidebar:
     can_hr_rep = bool(perms.get("can_view_hr_reports")) or user["role"] == "super_admin"
     sub_menus = {
         "projects": (
-            ["📝 Project Intake", "✅ SOW Ledger", "👥 Resource Allocations", "🤝 C2C Subcontractors", "🛡️ CRs, POs & Rates"]
-            if can_app_proj else ["📝 Project Intake", "👥 Resource Allocations", "🤝 C2C Subcontractors", "🛡️ CRs & PO Health"]
+            ["✅ SOW Ledger & 360°", "📝 New Project Intake", "👥 Resource Allocations", "🤝 C2C Subcontractors", "📝 Change Requests", "🚨 PO & Burn Alerts", "📈 Rate Card History"]
+            if can_app_proj else ["📝 New Project Intake", "👥 Resource Allocations", "🤝 C2C Subcontractors", "📝 Change Requests", "🚨 PO & Burn Alerts"]
         ),
+
         "resources": (
             ["👥 Team Directory", "🧑‍💻 Tasks & Assignments"]
             if (perms.get("can_manage_users_roles") or user["role"] in ("super_admin", "admin")) else ["🧑‍💻 Tasks & Assignments"]
@@ -423,8 +424,8 @@ with st.sidebar:
                 + (["🏖️ HR & Leave Reports"] if can_hr_rep else [])
             )
         ),
-        "billing": ["🧾 Invoicing & RevRec", "💳 Expense Approvals"],
-        "admin": ["🔐 Orgs & Roles", "🛡️ Period Lock & Settings", "🧩 Custom Fields", "📜 Audit Trail"],
+        "billing": ["⚡ Unbilled WIP", "📄 Invoices & Credit Notes", "📊 RevRec & Deferred", "💳 Expense Claims & Approvals", "🏛️ Tax & Bank Profile"],
+
     }
 
     st.divider()
@@ -444,16 +445,19 @@ with st.sidebar:
             subs = sub_menus[mod_key]
             if st.session_state.get("active_sub") not in subs:
                 st.session_state.active_sub = subs[0]
-            chosen_sub = st.radio(
-                f"sub_{mod_key}",
-                subs,
-                index=subs.index(st.session_state.active_sub),
-                label_visibility="collapsed",
-                key=f"radio_sub_{mod_key}",
-            )
-            if chosen_sub != st.session_state.active_sub:
-                st.session_state.active_sub = chosen_sub
-                st.rerun()
+            for s_item in subs:
+                is_sub_act = (st.session_state.active_sub == s_item)
+                prefix = "▾  " if is_sub_act else "   ›  "
+                if st.button(
+                    f"{prefix}{s_item}",
+                    key=f"sub_btn_{mod_key}_{s_item}",
+                    type="primary" if is_sub_act else "secondary",
+                    use_container_width=True,
+                ):
+                    clear_drilldown()
+                    st.session_state.active_sub = s_item
+                    st.rerun()
+
 selected_module = st.session_state.active_module
 active_sub = st.session_state.get("active_sub", "")
 
@@ -504,6 +508,9 @@ with prof_col:
 
 company_nm = tenant_rec["company_name"] if tenant_rec else "LogicLedger Systems"
 
+if render_active_drilldown(effective_tenant_id, user["login_id"]):
+    st.stop()
+
 if selected_module == "home":
     if user["role"] == "client":
         t_ov, t_bi = st.tabs(["🏠 Account Overview", "📊 Executive BI Dashboard"])
@@ -521,16 +528,16 @@ if selected_module == "home":
 elif selected_module == "projects":
     can_alloc = bool(perms.get("can_allocate_resources")) or user["role"] in ("super_admin", "admin")
     can_master = bool(perms.get("can_manage_master_data")) or user["role"] in ("super_admin", "admin")
-    if active_sub == "📝 Project Intake":
-        render_pm_project_request(user["login_id"])
-    elif active_sub == "✅ SOW Ledger":
+    if active_sub == "✅ SOW Ledger & 360°":
         render_admin_project_approvals(user["login_id"])
+    elif active_sub == "📝 New Project Intake":
+        render_pm_project_request(user["login_id"])
     elif active_sub == "👥 Resource Allocations":
         render_resource_allocations(user["login_id"], effective_tenant_id, can_alloc, can_master)
     elif active_sub == "🤝 C2C Subcontractors":
         render_subcontractor_ledger(user["login_id"], effective_tenant_id, can_app_proj)
     else:
-        render_sow_governance(user["login_id"], can_app_proj)
+        render_sow_governance(user["login_id"], can_app_proj, active_sub)
 
 elif selected_module == "resources":
     actor_role = "admin" if can_app_proj else "pm"
@@ -582,10 +589,10 @@ elif selected_module == "admin":
         render_governance_ops(user, effective_tenant_id, company_nm)
 
 elif selected_module == "billing":
-    if active_sub == "🧾 Invoicing & RevRec":
-        render_billing_revrec(user["login_id"])
-    else:
+    if active_sub == "💳 Expense Claims & Approvals":
         render_governance_ops(user, effective_tenant_id, company_nm)
+    else:
+        render_billing_revrec(user["login_id"], active_sub)
 
 elif selected_module == "hr":
     render_hr_module(user, effective_tenant_id, perms)
