@@ -128,3 +128,66 @@ def send_timesheet_reminder(
         return True, "Reminder sent"
     except Exception as exc:
         return False, str(exc)
+
+def send_invoice_email(
+    to_email: str,
+    client_name: str,
+    invoice_number: str,
+    total_str: str,
+    due_date_str: str,
+    pdf_bytes: bytes,
+    company_name: str = "LogicLedger Systems",
+) -> tuple[bool, str]:
+    """Emails an official GST/LUT PDF Invoice attachment directly to a client."""
+    from email.mime.application import MIMEApplication
+
+    if not to_email or "@" not in to_email:
+        return False, "Please enter a valid client email address."
+
+    host = st.secrets.get("SMTP_HOST", "")
+    port = int(st.secrets.get("SMTP_PORT", 587))
+    user = st.secrets.get("SMTP_USER", "")
+    pwd = st.secrets.get("SMTP_PASSWORD", "")
+    portal_url = st.secrets.get("PORTAL_URL", "https://logicledgersystems.com")
+
+    if not host or not user or not pwd:
+        return False, "SMTP settings not configured in Secrets yet."
+
+    try:
+        msg = MIMEMultipart("mixed")
+        msg["Subject"] = f"Invoice {invoice_number} from {company_name} ({total_str})"
+        msg["From"] = f"{company_name} Billing <{user}>"
+        msg["To"] = to_email
+
+        html = f"""
+        <div style="font-family: Segoe UI, Arial, sans-serif; max-width: 580px; margin: auto; border: 1px solid #E2E8F0; border-radius: 10px; overflow: hidden;">
+            <div style="background: #0F172A; padding: 18px 24px; border-bottom: 4px solid #2563EB;">
+                <h2 style="color: #FFFFFF; margin: 0;">{company_name}</h2>
+                <p style="color: #94A3B8; margin: 4px 0 0 0; font-size: 13px;">Official Tax Invoice &amp; Statement</p>
+            </div>
+            <div style="padding: 24px; color: #1E293B; line-height: 1.6;">
+                <p>Dear <strong>{client_name}</strong> Accounts Payable Team,</p>
+                <p>Please find attached Tax Invoice <strong>{invoice_number}</strong> for <strong>{total_str}</strong>, due on <strong>{due_date_str}</strong>.</p>
+                <div style="background: #F8FAFC; border: 1px solid #CBD5E1; border-radius: 8px; padding: 14px 18px; margin: 16px 0;">
+                    <p style="margin: 4px 0;"><strong>Invoice Number:</strong> {invoice_number}</p>
+                    <p style="margin: 4px 0;"><strong>Amount Due:</strong> {total_str}</p>
+                    <p style="margin: 4px 0;"><strong>Due Date:</strong> {due_date_str}</p>
+                </div>
+                <p>You can also view verified timesheets and download invoices anytime in your <a href="{portal_url}">Client Portal</a>.</p>
+                <p style="margin-top: 20px;">Best regards,<br><strong>{company_name} Finance Team</strong></p>
+            </div>
+        </div>
+        """
+        msg.attach(MIMEText(html, "html"))
+
+        pdf_part = MIMEApplication(pdf_bytes, _subtype="pdf")
+        pdf_part.add_header("Content-Disposition", "attachment", filename=f"{invoice_number}.pdf")
+        msg.attach(pdf_part)
+
+        with smtplib.SMTP(host, port, timeout=15) as server:
+            server.starttls()
+            server.login(user, pwd)
+            server.sendmail(user, [to_email], msg.as_string())
+        return True, f"Invoice {invoice_number} emailed to {to_email}!"
+    except Exception as exc:
+        return False, str(exc)
