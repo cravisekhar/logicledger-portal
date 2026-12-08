@@ -167,22 +167,22 @@ st.markdown("""
         font-size: 16px !important;
     }
 
-    /* Slim Enterprise Left Sidebar (245px) & Crisp Left-Aligned Accordion */
+    /* Slim 225px Left-Aligned Enterprise Sidebar */
     [data-testid="stSidebar"] {
         background-color: #0F172A !important;
         border-right: 1px solid #1E293B !important;
-        min-width: 245px !important;
-        max-width: 245px !important;
+        min-width: 225px !important;
+        max-width: 225px !important;
     }
     [data-testid="stSidebarHeader"] {
-        padding: 0.45rem 0.65rem 0 0.65rem !important;
-        min-height: 1.8rem !important;
+        padding: 0.4rem 0.5rem 0 0.5rem !important;
+        min-height: 1.6rem !important;
     }
     [data-testid="stSidebarUserContent"] {
-        padding: 0.25rem 0.6rem 1rem 0.6rem !important;
+        padding: 0.2rem 0.5rem 1rem 0.5rem !important;
     }
     [data-testid="stSidebar"] hr {
-        margin: 0.4rem 0 !important;
+        margin: 0.35rem 0 !important;
         border-color: #1E293B !important;
     }
     [data-testid="stSidebar"] [data-baseweb="select"] > div {
@@ -191,10 +191,6 @@ st.markdown("""
         color: #F8FAFC !important;
     }
     [data-testid="stSidebar"] * { color: #E2E8F0 !important; }
-    [data-testid="stSidebar"] .stButton {
-        width: 100% !important;
-        margin-bottom: 1px !important;
-    }
     [data-testid="stSidebar"] .stButton > button {
         width: 100% !important;
         display: flex !important;
@@ -203,23 +199,25 @@ st.markdown("""
         text-align: left !important;
         background: transparent !important;
         border: none !important;
-        border-radius: 7px !important;
-        padding: 6px 10px !important;
-        min-height: 34px !important;
+        border-radius: 6px !important;
+        padding: 5px 8px !important;
+        min-height: 32px !important;
     }
+    [data-testid="stSidebar"] .stButton > button > div,
     [data-testid="stSidebar"] .stButton > button p {
+        width: 100% !important;
         text-align: left !important;
-        font-size: 14.5px !important;
+        font-size: 14px !important;
         font-weight: 500 !important;
         margin: 0 !important;
     }
     [data-testid="stSidebar"] .stButton > button:hover {
-        background: rgba(16, 185, 129, 0.12) !important;
+        background: rgba(16, 185, 129, 0.14) !important;
     }
     [data-testid="stSidebar"] .stButton > button[kind="primary"] {
-        background: rgba(16, 185, 129, 0.18) !important;
+        background: rgba(16, 185, 129, 0.20) !important;
         border-left: 3px solid #10B981 !important;
-        border-radius: 0 7px 7px 0 !important;
+        border-radius: 0 6px 6px 0 !important;
     }
     [data-testid="stSidebar"] .stButton > button[kind="primary"] p {
         color: #FFFFFF !important;
@@ -468,7 +466,7 @@ with st.sidebar:
                 st.session_state.active_sub = subs[0]
             for s_item in subs:
                 is_sub_act = (st.session_state.active_sub == s_item)
-                prefix = "      •  " if is_sub_act else "      ›  "
+                prefix = "\u00A0\u00A0\u00A0• " if is_sub_act else "\u00A0\u00A0\u00A0› "
                 if st.button(
                     f"{prefix}{s_item}",
                     key=f"sub_btn_{mod_key}_{s_item}",
