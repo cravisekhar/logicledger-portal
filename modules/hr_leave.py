@@ -230,6 +230,25 @@ def _render_hr_profiles_and_holidays(sb, tenant_id: str, actor_id: str, can_mana
                     doj = c7.date_input("Date of Joining", value=date.fromisoformat(str(cur_p["date_of_joining"])[:10]) if cur_p.get("date_of_joining") else date.today())
                     emg = c8.text_input("Emergency Contact", value=str(cur_p.get("emergency_contact") or ""))
 
+                    perms_now = st.session_state.get("active_permissions") or {}
+                    role_now = (st.session_state.get("auth_user") or {}).get("role", "")
+                    can_view_comp = bool(perms_now.get("can_view_compensation")) or role_now == "super_admin"
+                    ctc_val = float(cur_p.get("annual_ctc") or 0.0)
+                    mult_val = float(cur_p.get("overhead_multiplier") or 1.25)
+                    std_hrs = float(cur_p.get("standard_annual_hrs") or 1920.0)
+                    c_curr = str(cur_p.get("cost_currency") or "INR")
+                    if can_view_comp:
+                        st.markdown("##### 🔒 Confidential Compensation & Loaded Cost Rate")
+                        sc1, sc2, sc3, sc4 = st.columns(4)
+                        c_curr = sc1.selectbox("Cost Currency", ["INR", "USD", "GBP", "EUR", "AED"], index=["INR", "USD", "GBP", "EUR", "AED"].index(c_curr) if c_curr in ["INR", "USD", "GBP", "EUR", "AED"] else 0)
+                        ctc_val = sc2.number_input("Annual CTC / Base Cost", min_value=0.0, value=ctc_val, step=50000.0)
+                        mult_val = sc3.number_input("Overhead Multiplier", min_value=1.0, max_value=2.5, value=mult_val, step=0.05)
+                        std_hrs = sc4.number_input("Annual Capacity Hrs", min_value=500.0, value=std_hrs, step=40.0)
+                    loaded_hr = round((ctc_val * mult_val) / std_hrs, 2) if std_hrs > 0 else 0.0
+                    if can_view_comp:
+                        st.caption(f"💡 Auto-Calculated Loaded Cost Rate: **{c_curr} {loaded_hr:,.2f} / hr** (Automatically synced to Project Allocations & P&L)")
+
+                    
                     cf_vals, missing_cf = render_custom_field_inputs(sb, tenant_id, "employee_profiles", cur_p.get("custom_data"), key_prefix="hr_cf")
 
                     if st.form_submit_button("Save HR Profile", type="primary"):
@@ -241,9 +260,14 @@ def _render_hr_profiles_and_holidays(sb, tenant_id: str, actor_id: str, can_mana
                                 "emp_code": emp_code.strip(), "designation": desig.strip(), "department": dept.strip(),
                                 "employment_type": e_type, "work_location": loc.strip(),
                                 "date_of_joining": str(doj), "probation_status": prob,
-                                "emergency_contact": emg.strip(), "custom_data": cf_vals,
+                                "emergency_contact": emg.strip(),
+                                "cost_currency": c_curr, "annual_ctc": ctc_val,
+                                "overhead_multiplier": mult_val, "standard_annual_hrs": std_hrs,
+                                "loaded_hourly_cost": loaded_hr,
+                                "custom_data": cf_vals,
                                 "updated_at": datetime.now(timezone.utc).isoformat(),
                             }).execute()
+
                             log_audit_event(tenant_id, actor_id, "HR", "UPDATE", sel_u["login_id"], "Updated Employee HR Profile")
                             st.success("Employee HR profile saved!")
                             st.rerun()
