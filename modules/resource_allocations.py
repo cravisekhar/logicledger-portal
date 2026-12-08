@@ -68,7 +68,7 @@ def render_master_lookup_manager(sb, tenant_id: str, actor_login_id: str, can_ma
                 st.rerun()
 def render_resource_allocations(actor_login_id: str, tenant_id: str, can_allocate: bool, can_manage_master: bool = False):
     """Enterprise Resource Allocation Manager (Projects -> Resource Allocations)."""
-    hr_cost_map = {p["login_id"]: float(p.get("loaded_hourly_cost") or 0.0) for p in (sb.table("ll_employee_profiles").select("login_id, loaded_hourly_cost").eq("tenant_id", tenant_id).execute().data or [])}
+    
     sb = get_supabase()
     st.subheader("👥 Enterprise Resource Allocations & Staffing")
     st.caption("Assign consultants to active projects with Allocation %, Billing Type, Effective Dates, and Bill/Cost Rates.")
