@@ -3,6 +3,7 @@ import pandas as pd
 import streamlit as st
 from shared.db import get_supabase
 from shared.custom_fields import render_custom_field_inputs, flatten_custom_columns, log_audit_event
+from shared.form_grid import form_row_2col, field_label
 
 
 def render_capacity_heatmap(tenant_id: str):
@@ -86,21 +87,35 @@ def render_subcontractor_ledger(actor_login_id: str, tenant_id: str, can_manage:
         with st.expander("➕ Onboard C2C / Subcontractor Assignment", expanded=False):
             with st.form("add_sub_form", clear_on_submit=True):
                 p_opts = {f"{p['project_code']} — {p['project_name']} ({p['client_name']})": p for p in projects}
-                sel_p = p_opts[st.selectbox("Client Project *", list(p_opts.keys()))]
-                c1, c2, c3 = st.columns(3)
-                v_name = c1.text_input("Vendor / Partner Agency Name *", placeholder="e.g., Apex Tech Staffing Pvt Ltd")
-                c_name = c2.text_input("Contractor Full Name *", placeholder="e.g., Karthik Reddy")
-                r_title = c3.text_input("Role Title", value="External Senior Engineer")
+                l1, i1, l2, i2 = form_row_2col()
+                field_label(l1, "Client Project *")
+                sel_p = p_opts[i1.selectbox("Client Project", list(p_opts.keys()), label_visibility="collapsed")]
+                field_label(l2, "Vendor Agency *")
+                v_name = i2.text_input("Vendor Agency", placeholder="e.g., Apex Tech Staffing Pvt Ltd", label_visibility="collapsed")
 
-                c4, c5, c6 = st.columns(3)
+                l3, i3, l4, i4 = form_row_2col()
+                field_label(l3, "Contractor Name *")
+                c_name = i3.text_input("Contractor Name", placeholder="e.g., Karthik Reddy", label_visibility="collapsed")
+                field_label(l4, "Role Title")
+                r_title = i4.text_input("Role Title", value="External Senior Engineer", label_visibility="collapsed")
+
                 curr = sel_p.get("currency", "INR")
-                v_rate = c4.number_input(f"Vendor Cost Rate/Hr ({curr}) *", min_value=0.0, value=1500.0, step=100.0)
-                b_rate = c5.number_input(f"Client Bill Rate/Hr ({curr}) *", min_value=0.0, value=2800.0, step=100.0)
-                po_ref = c6.text_input("Vendor PO Reference", placeholder="e.g., VPO-2026-14")
+                l5, i5, l6, i6 = form_row_2col()
+                field_label(l5, f"Vendor Cost/Hr ({curr}) *")
+                v_rate = i5.number_input("Vendor Cost", min_value=0.0, value=1500.0, step=100.0, label_visibility="collapsed")
+                field_label(l6, f"Client Bill/Hr ({curr}) *")
+                b_rate = i6.number_input("Client Bill", min_value=0.0, value=2800.0, step=100.0, label_visibility="collapsed")
 
-                c7, c8 = st.columns(2)
-                s_dt = c7.date_input("Contract Start *", value=date.today())
-                e_dt = c8.date_input("Contract End *", value=date.today() + timedelta(days=90))
+                l7, i7, l8, i8 = form_row_2col()
+                field_label(l7, "Contract Start *")
+                s_dt = i7.date_input("Contract Start", value=date.today(), label_visibility="collapsed")
+                field_label(l8, "Contract End *")
+                e_dt = i8.date_input("Contract End", value=date.today() + timedelta(days=90), label_visibility="collapsed")
+
+                l9, i9, _, _ = form_row_2col()
+                field_label(l9, "Vendor PO Ref")
+                po_ref = i9.text_input("Vendor PO", placeholder="e.g., VPO-2026-14", label_visibility="collapsed")
+
 
                 cf_vals, missing_cf = render_custom_field_inputs(sb, tenant_id, "subcontractors", {}, key_prefix="sub_cf")
 
