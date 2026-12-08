@@ -100,7 +100,7 @@ def render_pm_project_request(pm_login_id: str):
         contract_file = st.file_uploader("Upload Signed Contract / SOW (PDF or DOCX) *", type=["pdf", "docx"])
         pm_notes = st.text_area("Scope Summary & Key Deliverables", value=ai_prefill.get("pm_notes", ""), placeholder="Briefly list milestones, exclusions, or special billing terms...")
         tenant_id = st.session_state.get("active_tenant_id") or "TENANT-DEFAULT"
-         cf_vals, missing_cf = render_custom_field_inputs(sb, tenant_id, "projects", {}, key_prefix="proj_cf")
+        cf_vals, missing_cf = render_custom_field_inputs(sb, tenant_id, "projects", {}, key_prefix="proj_cf")
 
         if st.form_submit_button("Submit Project for Admin Commercial Approval", type="primary"):
             if not client_name.strip() or not project_name.strip() or not project_code.strip() or not contract_file:
