@@ -126,27 +126,34 @@ def _cached_tenants_and_roles():
 st.markdown("""
     <style>
     [data-testid="stAppDeployButton"] { display: none !important; }
-    [data-testid="stToolbar"] { display: none !important; }
-    [data-testid="collapsedControl"], [data-testid="stSidebarCollapsedControl"] {
-        display: flex !important;
-        visibility: visible !important;
-        z-index: 999999 !important;
-    }
-
     [data-testid="stToolbarActions"] { display: none !important; }
-    .viewerBadge_container__r5tak, [class*="viewerBadge"] { display: none !important; }
-
     [data-testid="stMainMenu"] { display: none !important; }
     [data-testid="stDecoration"] { display: none !important; }
+    .viewerBadge_container__r5tak, [class*="viewerBadge"] { display: none !important; }
     #MainMenu { visibility: hidden !important; }
     footer { visibility: hidden !important; }
-    [data-testid="stHeader"] { background: transparent !important; }
-
-    [data-testid="stExpandSidebarButton"], [data-testid="stSidebarCollapseButton"] {
-        visibility: visible !important;
+    [data-testid="stHeader"] {
+        background: transparent !important;
+        pointer-events: none !important;
+    }
+    [data-testid="stSidebarCollapsedControl"],
+    [data-testid="collapsedControl"],
+    [data-testid="stExpandSidebarButton"] {
         display: flex !important;
+        visibility: visible !important;
+        pointer-events: auto !important;
+        background-color: #0F172A !important;
+        color: #FFFFFF !important;
+        border-radius: 0 8px 8px 0 !important;
+        padding: 4px !important;
         z-index: 999999 !important;
     }
+    [data-testid="stSidebarCollapsedControl"] svg,
+    [data-testid="stExpandSidebarButton"] svg {
+        fill: #FFFFFF !important;
+        color: #FFFFFF !important;
+    }
+
     [data-testid="stExpandSidebarButton"] {
         background-color: #064E3B !important;
         color: #FFFFFF !important;
@@ -173,10 +180,11 @@ st.markdown("""
         font-size: 16px !important;
     }
 
-    /* Slim 225px Left-Aligned Enterprise Sidebar */
-    [data-testid="stSidebar"] {
-        background-color: #0F172A !important;
-        border-right: 1px solid #1E293B !important;
+    
+    /* Light Slate Enterprise Sidebar (225px) */
+    [data-testid="stSidebar"][aria-expanded="true"] {
+        background-color: #F8FAFC !important;
+        border-right: 1px solid #E2E8F0 !important;
         min-width: 225px !important;
         max-width: 225px !important;
     }
@@ -189,14 +197,14 @@ st.markdown("""
     }
     [data-testid="stSidebar"] hr {
         margin: 0.35rem 0 !important;
-        border-color: #1E293B !important;
+        border-color: #E2E8F0 !important;
     }
+    [data-testid="stSidebar"] * { color: #334155 !important; }
     [data-testid="stSidebar"] [data-baseweb="select"] > div {
-        background-color: #1E293B !important;
-        border-color: #334155 !important;
-        color: #F8FAFC !important;
+        background-color: #FFFFFF !important;
+        border-color: #CBD5E1 !important;
+        color: #0F172A !important;
     }
-    [data-testid="stSidebar"] * { color: #E2E8F0 !important; }
     [data-testid="stSidebar"] .stButton > button {
         width: 100% !important;
         display: flex !important;
@@ -221,15 +229,17 @@ st.markdown("""
         margin: 0 !important;
     }
     [data-testid="stSidebar"] .stButton > button:hover {
-        background: rgba(16, 185, 129, 0.14) !important;
+        background: #EEF2FF !important;
     }
     [data-testid="stSidebar"] .stButton > button[kind="primary"] {
-        background: rgba(16, 185, 129, 0.20) !important;
-        border-left: 3px solid #10B981 !important;
+        background: #FFFFFF !important;
+        border: 1px solid #E2E8F0 !important;
+        border-left: 3px solid #2563EB !important;
         border-radius: 0 6px 6px 0 !important;
+        box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05) !important;
     }
     [data-testid="stSidebar"] .stButton > button[kind="primary"] p {
-        color: #FFFFFF !important;
+        color: #1D4ED8 !important;
         font-weight: 700 !important;
     }
 
@@ -244,23 +254,24 @@ st.markdown("""
         padding-right: 24px !important; padding-bottom: 24px !important; max-width: 100% !important;
     }
     .full-banner {
-        width: 100%; background: linear-gradient(135deg, #090D16 0%, #111827 65%, #064E3B 100%);
-        padding: 16px 26px; border-radius: 12px; border-left: 5px solid #10B981;
+        width: 100%; background: #FFFFFF;
+        padding: 12px 18px; border-radius: 10px; border: 1px solid #E2E8F0; border-left: 4px solid #2563EB;
         display: flex; align-items: center; justify-content: space-between;
-        box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12); margin-bottom: 10px;
+        box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04); margin-bottom: 10px;
     }
     .banner-left { display: flex; align-items: center; gap: 16px; }
     .client-logo-img {
         height: 44px; max-width: 150px; object-fit: contain;
         background: #FFFFFF; padding: 4px 8px; border-radius: 8px;
     }
-    .banner-title { color: #FFFFFF; margin: 0; font-size: 1.35rem; font-weight: 700; }
-    .banner-sub { color: #CBD5E1; margin: 3px 0 0 0; font-size: 0.85rem; }
+    .banner-title { color: #0F172A; margin: 0; font-size: 1.3rem; font-weight: 700; }
+    .banner-sub { color: #475569; margin: 3px 0 0 0; font-size: 0.85rem; }
     .role-pill {
-        display: inline-block; background: rgba(16, 185, 129, 0.18); color: #34D399;
-        border: 1px solid rgba(16, 185, 129, 0.4); padding: 1px 10px;
+        display: inline-block; background: #EFF6FF; color: #1D4ED8;
+        border: 1px solid #BFDBFE; padding: 1px 10px;
         border-radius: 999px; font-size: 0.72rem; font-weight: 600; margin-right: 8px;
     }
+
     </style>
 """, unsafe_allow_html=True)
 
