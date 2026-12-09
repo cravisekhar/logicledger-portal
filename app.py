@@ -496,12 +496,13 @@ with st.sidebar:
 
     st.divider()
     if "expanded_menu" not in st.session_state:
-        st.session_state.expanded_menu = st.session_state.active_module
+        st.session_state.expanded_menu = None
 
     for mod_key in allowed_modules:
-        has_subs = mod_key in sub_menus and len(sub_menus[mod_key]) > 1
+        subs = sub_menus.get(mod_key, [])
+        has_subs = len(subs) > 1
         is_active = (st.session_state.active_module == mod_key)
-        is_expanded = has_subs and (st.session_state.expanded_menu == mod_key)
+        is_expanded = bool(has_subs and st.session_state.expanded_menu == mod_key)
         caret = ("▾ " if is_expanded else "▸ ") if has_subs else ""
 
         if st.button(
@@ -512,23 +513,19 @@ with st.sidebar:
         ):
             clear_drilldown()
             if has_subs:
-                if is_expanded:
-                    st.session_state.expanded_menu = None
-                else:
-                    st.session_state.expanded_menu = mod_key
-                    st.session_state.active_module = mod_key
-                    if st.session_state.get("active_sub") not in sub_menus[mod_key]:
-                        st.session_state.active_sub = sub_menus[mod_key][0]
-            else:
+                st.session_state.expanded_menu = None if is_expanded else mod_key
                 st.session_state.active_module = mod_key
-                st.session_state.active_sub = sub_menus.get(mod_key, [None])[0]
+                if st.session_state.get("active_sub") not in subs:
+                    st.session_state.active_sub = subs[0]
+            else:
+                st.session_state.expanded_menu = None
+                st.session_state.active_module = mod_key
+                st.session_state.active_sub = subs[0] if subs else None
             st.rerun()
 
         if is_expanded:
-            subs = sub_menus[mod_key]
             if st.session_state.get("active_sub") not in subs:
                 st.session_state.active_sub = subs[0]
-            
             for s_item in subs:
                 is_sub_act = (st.session_state.active_sub == s_item)
                 prefix = "• " if is_sub_act else "› "
@@ -540,10 +537,10 @@ with st.sidebar:
                 ):
                     clear_drilldown()
                     st.session_state.active_module = mod_key
+                    st.session_state.expanded_menu = mod_key
                     st.session_state.active_sub = s_item
                     st.rerun()
 
-selected_module = st.session_state.active_module
 active_sub = st.session_state.get("active_sub", "")
 
 banner_col, prof_col = st.columns([6.8, 1.2])
