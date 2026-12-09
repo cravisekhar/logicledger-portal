@@ -26,6 +26,7 @@ from modules.hr_leave import render_hr_module, render_hr_reports_only
 from modules.enterprise_ops_p4 import render_capacity_heatmap, render_subcontractor_ledger, render_audit_log_viewer
 from shared.drilldown_hub import render_active_drilldown, clear_drilldown
 from modules.hr_people_ops import render_attendance_and_shifts, render_appreciation_wall
+from modules.crm_pipeline import render_crm_pipeline
 
 
 
@@ -469,6 +470,7 @@ with st.sidebar:
     can_comp = bool(perms.get("can_approve_timesheets") or perms.get("can_approve_projects") or user["role"] in ("super_admin", "admin"))
     can_hr_rep = bool(perms.get("can_view_hr_reports")) or user["role"] == "super_admin"
     sub_menus = {
+        "pipeline": ["📊 Pipeline Board", "➕ New Lead / Deal"],
         "projects": (
             ["✅ SOW Ledger & 360°", "📝 New Project Intake", "📝 Change Requests", "🚨 PO & Burn Alerts", "📈 Rate Card History"]
             if can_app_proj else ["📝 New Project Intake", "📝 Change Requests", "🚨 PO & Burn Alerts"]
@@ -640,6 +642,9 @@ if selected_module == "home":
         render_pm_dashboard(user["login_id"])
     else:
         st.info(f"Welcome back, **{user['display_name']}**! Select **🕒 Timesheets** in the sidebar to log your weekly hours.")
+elif selected_module == "pipeline":
+    can_pipe = bool(perms.get("can_manage_pipeline")) or user["role"] in ("super_admin", "admin", "pm")
+    render_crm_pipeline(user["login_id"], effective_tenant_id, can_pipe, active_sub)
 
 elif selected_module == "projects":
     if active_sub == "✅ SOW Ledger & 360°":
