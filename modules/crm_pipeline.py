@@ -1,7 +1,7 @@
 import datetime
 import streamlit as st
 import pandas as pd
-from shared.db import get_sb, log_audit
+from shared.db import get_supabase
 from shared.form_grid import form_row_2col, field_label
 
 STAGE_PROB_MAP = {
@@ -16,6 +16,20 @@ STAGE_PROB_MAP = {
 ACTIVE_STAGES = ["Lead", "Qualified", "Proposal Sent", "Negotiation"]
 
 
+def _write_audit(sb, tenant_id: str, actor: str, action: str, entity_id: str, details: str):
+    try:
+        sb.table("ll_audit_logs").insert({
+            "tenant_id": tenant_id,
+            "actor_login_id": actor,
+            "action": action,
+            "entity_type": "opportunity",
+            "entity_id": entity_id,
+            "details": details,
+        }).execute()
+    except Exception:
+        pass
+
+
 def _next_deal_code(sb, tenant_id: str) -> str:
     yr = datetime.date.today().year
     res = sb.table("ll_opportunities").select("id").eq("tenant_id", tenant_id).execute()
@@ -24,7 +38,7 @@ def _next_deal_code(sb, tenant_id: str) -> str:
 
 
 def _convert_deal_to_sow(sb, deal: dict, actor_id: str, tenant_id: str):
-    """Marks deal 100% Closed Won and creates a Pending/Active SOW record in ll_projects."""
+    """Marks deal 100% Closed Won and creates a Pending Approval SOW record in ll_projects."""
     proj_code = f"PRJ-{datetime.date.today().year}-{str(deal['id'])[:4].upper()}"
     payload = {
         "tenant_id": tenant_id,
@@ -42,7 +56,6 @@ def _convert_deal_to_sow(sb, deal: dict, actor_id: str, tenant_id: str):
         ins = sb.table("ll_projects").insert(payload).execute()
         new_pid = ins.data[0]["id"] if ins.data else proj_code
     except Exception:
-        # Fallback if ll_projects schema uses project_id instead of project_code
         fallback = {
             "tenant_id": tenant_id,
             "project_id": proj_code,
@@ -62,19 +75,15 @@ def _convert_deal_to_sow(sb, deal: dict, actor_id: str, tenant_id: str):
         "updated_at": datetime.datetime.utcnow().isoformat(),
     }).eq("id", deal["id"]).execute()
 
-    log_audit(
-        tenant_id=tenant_id,
-        actor=actor_id,
-        action="DEAL_CONVERTED_TO_SOW",
-        entity_type="opportunity",
-        entity_id=deal["deal_code"],
-        details=f"Converted {deal['prospect_name']} ({deal['deal_title']}) -> SOW {new_pid}",
+    _write_audit(
+        sb, tenant_id, actor_id, "DEAL_CONVERTED_TO_SOW", deal["deal_code"],
+        f"Converted {deal['prospect_name']} ({deal['deal_title']}) -> SOW {new_pid}",
     )
     return new_pid
 
 
 def render_crm_pipeline(actor_id: str, tenant_id: str, can_manage: bool = True, active_sub: str = "📊 Pipeline Board"):
-    sb = get_sb()
+    sb = get_supabase()
     st.markdown("### 🎯 Sales Pipeline & Pre-Sales CRM")
     st.caption("Track leads from initial discovery through proposal & probability weighting, then convert Closed-Won deals into SOWs.")
 
@@ -163,7 +172,7 @@ def render_crm_pipeline(actor_id: str, tenant_id: str, can_manage: bool = True, 
                         "owner_login_id": actor_id,
                         "notes": notes.strip(),
                     }).execute()
-                    log_audit(tenant_id, actor_id, "OPP_CREATED", "opportunity", code, f"{prospect_name} - {deal_title}")
+                    _write_audit(sb, tenant_id, actor_id, "OPP_CREATED", code, f"{prospect_name} - {deal_title}")
                     st.success(f"Opportunity **{code}** added at **{STAGE_PROB_MAP[stage]}%** probability!")
                     st.rerun()
         return
