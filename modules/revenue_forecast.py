@@ -37,7 +37,7 @@ def _overlap_weekdays(a_start: date, a_end: date, m_start: date, m_end: date) ->
 
 
 def render_revenue_forecast(sb, tenant_id: str):
-    st.subheader("📈 Rolling Revenue Forecast (Committed + Weighted Pipeline)")
+    st.subheader("📈 Rolling Revenue Forecast (Committed + Qualifying Pipeline)")
     cfg = get_org_settings(sb, tenant_id)
     cutoff_pct = int(cfg.get("forecast_min_probability", 75))
     run_real_pct = int(cfg.get("running_realization_pct", 95))
@@ -46,7 +46,7 @@ def render_revenue_forecast(sb, tenant_id: str):
     c_ctrl, c_badge = st.columns([1.5, 3.5])
     horizon = c_ctrl.selectbox("Forecast Horizon", [3, 6, 12], index=1, format_func=lambda x: f"Next {x} Months")
     c_badge.info(
-        f"**Admin Policy Active:** Pipeline Cutoff **≥ {cutoff_pct}%** | "
+        f"**Admin Policy Active:** Pipeline Cutoff **>= {cutoff_pct}%** | "
         f"Running Realization **{run_real_pct}%** | Pipeline Realization **{pipe_real_pct}%**"
     )
 
@@ -77,11 +77,9 @@ def render_revenue_forecast(sb, tenant_id: str):
     included_opps = [o for o in opps if int(o.get("win_probability") or 0) >= cutoff_pct]
     excluded_opps = [o for o in opps if int(o.get("win_probability") or 0) < cutoff_pct]
 
-    # Calculate Monthly Buckets
     monthly_run = {m: 0.0 for m in m_labels}
     monthly_pipe = {m: 0.0 for m in m_labels}
     detail_rows = []
-
     # A. Running Staffed T&M Allocations
     for a in allocs:
         p = proj_map[a["project_id"]]
@@ -150,7 +148,6 @@ def render_revenue_forecast(sb, tenant_id: str):
                     row_vals[m_lbl] += rev
             model_lbl = f"{len(roles)} Proposed Role(s)"
         else:
-            # Fallback if Sales hasn't entered resource breakup yet: spread across 3 months from expected start
             sd = date.fromisoformat(str(o.get("expected_start_date") or date.today())[:10])
             ed = sd + timedelta(days=89)
             est = float(o.get("estimated_value") or 0.0)
@@ -174,24 +171,21 @@ def render_revenue_forecast(sb, tenant_id: str):
 
     tot_run = sum(monthly_run.values())
     tot_pipe = sum(monthly_pipe.values())
-    tot_all = tot_run + tot_pipe
-
     k1, k2, k3, k4 = st.columns(4)
-    k1.metric(f"Total {horizon}M Forecast", f"₹{tot_all:,.0f}")
+    k1.metric(f"Total {horizon}M Forecast", f"₹{tot_run + tot_pipe:,.0f}")
     k2.metric("Running Billable Projects", f"₹{tot_run:,.0f}", f"At {run_real_pct}% realization")
-    k3.metric("Included Pipeline Deals", f"₹{tot_pipe:,.0f}", f"{len(included_opps)} deals ≥ {cutoff_pct}%")
+    k3.metric("Included Pipeline Deals", f"₹{tot_pipe:,.0f}", f"{len(included_opps)} deals >= {cutoff_pct}%")
     k4.metric("Excluded Pipeline (< Cutoff)", f"{len(excluded_opps)} deals", f"Below {cutoff_pct}% threshold")
 
-    # Monthly Summary Table & Stacked Bar Chart
-    summary_rows = []
-    for m_lbl in m_labels:
-        summary_rows.append({
+    df_sum = pd.DataFrame([
+        {
             "Month": m_lbl,
             "Running Billable (₹)": round(monthly_run[m_lbl], 2),
             "Included Pipeline (₹)": round(monthly_pipe[m_lbl], 2),
             "Total Forecast (₹)": round(monthly_run[m_lbl] + monthly_pipe[m_lbl], 2),
-        })
-    df_sum = pd.DataFrame(summary_rows)
+        }
+        for m_lbl in m_labels
+    ])
     st.bar_chart(df_sum.set_index("Month")[["Running Billable (₹)", "Included Pipeline (₹)"]])
     st.dataframe(df_sum, use_container_width=True, hide_index=True)
 
@@ -221,3 +215,4 @@ def render_revenue_forecast(sb, tenant_id: str):
                 }
                 for o in excluded_opps
             ])
+            st.dataframe(df_ex, use_container_width=True, hide_index=True)
