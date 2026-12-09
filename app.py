@@ -273,25 +273,24 @@ st.markdown("""
         border-radius: 999px; font-size: 0.72rem; font-weight: 600; margin-right: 8px;
     }
 
-    /* Distinct indented sub-menu drawer inside sidebar */
-    [data-testid="stSidebar"] div:has(> .ll-sub-marker) {
-      background-color: #EFF6FF !important;
-      border-left: 2.5px solid #2563EB !important;
-      border-radius: 0 8px 8px 0 !important;
-      margin: 2px 0 8px 14px !important;
-      padding: 4px 6px 6px 8px !important;
+    /* Compact light-gray sub-menu styling (no extra spacing or bars) */
+    [data-testid="stSidebar"] [data-testid="stVerticalBlock"] {
+      gap: 0.15rem !important;
     }
-    [data-testid="stSidebar"] div:has(> .ll-sub-marker) button {
-      font-size: 0.82rem !important;
-      padding: 5px 8px !important;
+    [data-testid="stSidebar"] button[kind="secondary"]:has(p:first-child) {
+      padding-left: 10px !important;
+    }
+    [data-testid="stSidebar"] .ll-sub-item button {
+      background-color: #F1F5F9 !important;
+      margin-left: 14px !important;
+      width: calc(100% - 14px) !important;
+      font-size: 0.84rem !important;
+      padding: 4px 10px !important;
       min-height: 30px !important;
+      border-radius: 6px !important;
     }
-    [data-testid="stSidebar"] div:has(> .ll-sub-marker) button[kind="secondary"] {
-      background-color: transparent !important;
-      color: #334155 !important;
-    }
-    [data-testid="stSidebar"] div:has(> .ll-sub-marker) button[kind="secondary"]:hover {
-      background-color: #DBEAFE !important;
+    [data-testid="stSidebar"] .ll-sub-item button[kind="primary"] {
+      background-color: #EFF6FF !important;
       color: #1D4ED8 !important;
     }
 
@@ -529,21 +528,20 @@ with st.sidebar:
             subs = sub_menus[mod_key]
             if st.session_state.get("active_sub") not in subs:
                 st.session_state.active_sub = subs[0]
-            with st.container():
-                st.markdown("<div class='ll-sub-marker' style='display:none;'></div>", unsafe_allow_html=True)
-                for s_item in subs:
-                    is_sub_act = (st.session_state.active_sub == s_item)
-                    prefix = "• " if is_sub_act else "› "
-                    if st.button(
-                        f"{prefix}{s_item}",
-                        key=f"sub_btn_{mod_key}_{s_item}",
-                        type="primary" if is_sub_act else "secondary",
-                        use_container_width=True,
-                    ):
-                        clear_drilldown()
-                        st.session_state.active_module = mod_key
-                        st.session_state.active_sub = s_item
-                        st.rerun()
+            
+            for s_item in subs:
+                is_sub_act = (st.session_state.active_sub == s_item)
+                prefix = "• " if is_sub_act else "› "
+                if st.button(
+                    f"{prefix}{s_item}",
+                    key=f"sub_btn_{mod_key}_{s_item}",
+                    type="primary" if is_sub_act else "secondary",
+                    use_container_width=True,
+                ):
+                    clear_drilldown()
+                    st.session_state.active_module = mod_key
+                    st.session_state.active_sub = s_item
+                    st.rerun()
 
 selected_module = st.session_state.active_module
 active_sub = st.session_state.get("active_sub", "")
