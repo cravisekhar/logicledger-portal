@@ -10,9 +10,10 @@ MODULE_REGISTRY = {
         "description": "Project intake, Maker-Checker approvals, and Master SOW Ledger",
     },
     "resources": {
-        "label": "👥 Resources & Tasks",
-        "description": "Team directory, Billable/Non-Billable tasks, and rate allocations",
+        "label": "👥 Resource & Task Allocation",
+        "description": "Staffing allocations, C2C subcontractors, and project task master",
     },
+
     "timesheets": {
         "label": "🕒 Timesheets",
         "description": "Weekly timesheet entry, PM approval queue, and utilization logs",
