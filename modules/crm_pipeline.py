@@ -84,17 +84,22 @@ def _convert_deal_to_sow(sb, deal: dict, actor_id: str, tenant_id: str):
 
 def render_crm_pipeline(actor_id: str, tenant_id: str, can_manage: bool = True, active_sub: str = "📊 Pipeline Board"):
     sb = get_supabase()
+    tenant_id = tenant_id or "TENANT-DEFAULT"
     st.markdown("### 🎯 Sales Pipeline & Pre-Sales CRM")
     st.caption("Track leads from initial discovery through proposal & probability weighting, then convert Closed-Won deals into SOWs.")
 
-    rows = (
-        sb.table("ll_opportunities")
-        .select("*")
-        .eq("tenant_id", tenant_id)
-        .order("created_at", desc=True)
-        .execute()
-        .data or []
-    )
+    try:
+        rows = (
+            sb.table("ll_opportunities")
+            .select("*")
+            .eq("tenant_id", tenant_id)
+            .order("created_at", desc=True)
+            .execute()
+            .data or []
+        )
+    except Exception as e:
+        st.error(f"Supabase error on `ll_opportunities`: {getattr(e, 'message', str(e))}")
+        return
     df = pd.DataFrame(rows) if rows else pd.DataFrame()
 
     # KPI Summary Strip
