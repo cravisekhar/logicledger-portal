@@ -558,20 +558,46 @@ with banner_col:
         unsafe_allow_html=True
     )
 
+company_nm = tenant_rec["company_name"] if tenant_rec else "LogicLedger Systems"
+initials = "".join([p[0].upper() for p in user["display_name"].split()[:2]]) or "U"
+
 with prof_col:
     with st.popover(f"👤 {user['display_name'].split()[0]}", use_container_width=True):
-        st.markdown(f"**{user['display_name']}**")
-        st.caption(f"Role: `{role_label}` | ID: `{user['login_id']}`")
-        st.divider()
-        st.markdown("**🖼️ Company / Client Logo**")
-        logo_file = st.file_uploader("Upload Logo (PNG/JPG)", type=["png", "jpg", "jpeg"], label_visibility="collapsed", key="prof_logo_up")
-        if logo_file is not None and st.button("Save Logo", type="primary", use_container_width=True, key="save_logo_btn"):
-            from shared.db import upload_company_logo
-            st.session_state.auth_user["logo_url"] = upload_company_logo(logo_file.getvalue(), logo_file.name, user["login_id"])
-            st.success("Logo updated!")
-            st.rerun()
-        st.divider()
-        with st.expander("🔑 Change Password"):
+        st.markdown(
+            f"""
+            <div style="display:flex;align-items:center;gap:10px;padding:8px 10px;
+                        background:#F8FAFC;border:1px solid #E2E8F0;border-radius:8px;margin-bottom:8px;">
+                <div style="width:36px;height:36px;border-radius:50%;background:#2563EB;color:#FFFFFF;
+                            display:flex;align-items:center;justify-content:center;font-weight:700;font-size:13px;flex-shrink:0;">
+                    {initials}
+                </div>
+                <div style="min-width:0;line-height:1.3;">
+                    <div style="font-weight:600;color:#0F172A;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+                        {user['display_name']}
+                    </div>
+                    <div style="font-size:11.5px;color:#475569;">
+                        <span style="background:#EFF6FF;color:#2563EB;padding:1px 6px;border-radius:4px;font-weight:600;">{role_label}</span>
+                        &nbsp;·&nbsp;<code>{user['login_id']}</code>
+                    </div>
+                    <div style="font-size:11px;color:#64748B;margin-top:2px;">🏢 {company_nm}</div>
+                </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+        with st.expander("🖼️ Workspace Logo", expanded=False):
+            logo_file = st.file_uploader(
+                "Upload Logo (PNG/JPG)", type=["png", "jpg", "jpeg"],
+                label_visibility="collapsed", key="prof_logo_up"
+            )
+            if logo_file is not None and st.button("Save Logo", type="primary", use_container_width=True, key="save_logo_btn"):
+                from shared.db import upload_company_logo
+                st.session_state.auth_user["logo_url"] = upload_company_logo(logo_file.getvalue(), logo_file.name, user["login_id"])
+                st.success("Logo updated!")
+                st.rerun()
+
+        with st.expander("🔑 Change Password", expanded=False):
             new_pwd_a = st.text_input("New Password", type="password", key="prof_np1")
             new_pwd_b = st.text_input("Confirm Password", type="password", key="prof_np2")
             if st.button("Update Password", use_container_width=True, key="prof_pwd_btn"):
@@ -582,17 +608,21 @@ with prof_col:
                 else:
                     update_user_password(user["login_id"], new_pwd_a)
                     st.success("Password changed!")
-        st.caption("Need help? Email: ravi@logicledgersystems.com")
-        if st.button("🚪 Logout", type="secondary", use_container_width=True, key="nav_logout_btn"):
+
+        st.markdown(
+            "<div style='font-size:11.5px;color:#64748B;margin:6px 0 8px 0;'>"
+            "Support: <a href='mailto:ravi@logicledgersystems.com' style='color:#2563EB;text-decoration:none;'>ravi@logicledgersystems.com</a>"
+            "</div>",
+            unsafe_allow_html=True,
+        )
+
+        if st.button("🚪 Sign Out", type="secondary", use_container_width=True, key="nav_logout_btn"):
             st.session_state.logged_out = True
             st.session_state.auth_user = None
             st.query_params.clear()
-            
             cookie_manager.set("ll_session", "", max_age=0, key="set_ll_logout")
             time.sleep(0.35)
             st.rerun()
-
-company_nm = tenant_rec["company_name"] if tenant_rec else "LogicLedger Systems"
 
 if render_active_drilldown(effective_tenant_id, user["login_id"]):
     st.stop()
