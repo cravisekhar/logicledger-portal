@@ -278,8 +278,8 @@ st.markdown("""
       gap: 0.15rem !important;
     }
     [data-testid="stSidebar"] [class*="st-key-sub_btn_"] button {
-      background-color: #EEF2F6 !important;
-      border-left: 2px solid #94A3B8 !important;
+      background-color: #F4F6F9 !important;
+      border-left: 2px solid #CBD5E1 !important;
       margin-left: 12px !important;
       width: calc(100% - 12px) !important;
       font-size: 13px !important;
@@ -288,7 +288,7 @@ st.markdown("""
       border-radius: 0 6px 6px 0 !important;
     }
     [data-testid="stSidebar"] [class*="st-key-sub_btn_"] button:hover {
-      background-color: #E2E8F0 !important;
+      background-color: #EBEEF3 !important;
     }
     [data-testid="stSidebar"] [class*="st-key-sub_btn_"] button[kind="primary"] {
       background-color: #EFF6FF !important;
