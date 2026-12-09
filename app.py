@@ -540,8 +540,9 @@ with st.sidebar:
                     st.session_state.expanded_menu = mod_key
                     st.session_state.active_sub = s_item
                     st.rerun()
-
+selected_module = st.session_state.active_module
 active_sub = st.session_state.get("active_sub", "")
+
 
 banner_col, prof_col = st.columns([6.8, 1.2])
 with banner_col:
