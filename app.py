@@ -468,11 +468,11 @@ with st.sidebar:
     can_hr_rep = bool(perms.get("can_view_hr_reports")) or user["role"] == "super_admin"
     sub_menus = {
         "projects": (
-            ["✅ SOW Ledger & 360°", "📝 New Project Intake", "👥 Resource Allocations", "🤝 C2C Subcontractors", "📝 Change Requests", "🚨 PO & Burn Alerts", "📈 Rate Card History"]
-            if can_app_proj else ["📝 New Project Intake", "👥 Resource Allocations", "🤝 C2C Subcontractors", "📝 Change Requests", "🚨 PO & Burn Alerts"]
+            ["✅ SOW Ledger & 360°", "📝 New Project Intake", "📝 Change Requests", "🚨 PO & Burn Alerts", "📈 Rate Card History"]
+            if can_app_proj else ["📝 New Project Intake", "📝 Change Requests", "🚨 PO & Burn Alerts"]
         ),
+        "resources": ["👥 Resource Allocations", "🤝 C2C Subcontractors", "🧑‍💻 Task Master"],
 
-        "resources": ["🧑‍💻 Tasks & Assignments"],
         "timesheets": (
             (["🗓️ My Timesheet"] if user.get("timesheet_enabled", True) else [])
             + (["✅ Approval Queue"] if perms.get("can_approve_timesheets") else [])
@@ -610,22 +610,24 @@ if selected_module == "home":
         st.info(f"Welcome back, **{user['display_name']}**! Select **🕒 Timesheets** in the sidebar to log your weekly hours.")
 
 elif selected_module == "projects":
-    can_alloc = bool(perms.get("can_allocate_resources")) or user["role"] in ("super_admin", "admin")
-    can_master = bool(perms.get("can_manage_master_data")) or user["role"] in ("super_admin", "admin")
     if active_sub == "✅ SOW Ledger & 360°":
         render_admin_project_approvals(user["login_id"])
     elif active_sub == "📝 New Project Intake":
         render_pm_project_request(user["login_id"])
-    elif active_sub == "👥 Resource Allocations":
-        render_resource_allocations(user["login_id"], effective_tenant_id, can_alloc, can_master)
-    elif active_sub == "🤝 C2C Subcontractors":
-        render_subcontractor_ledger(user["login_id"], effective_tenant_id, can_app_proj)
     else:
         render_sow_governance(user["login_id"], can_app_proj, active_sub)
 
 elif selected_module == "resources":
+    can_alloc = bool(perms.get("can_allocate_resources")) or user["role"] in ("super_admin", "admin")
+    can_master = bool(perms.get("can_manage_master_data")) or user["role"] in ("super_admin", "admin")
     actor_role = "admin" if can_app_proj else "pm"
-    render_tasks_and_allocations(actor_role, user["login_id"])
+    if active_sub == "👥 Resource Allocations":
+        render_resource_allocations(user["login_id"], effective_tenant_id, can_alloc, can_master)
+    elif active_sub == "🤝 C2C Subcontractors":
+        render_subcontractor_ledger(user["login_id"], effective_tenant_id, can_app_proj)
+    else:
+        render_tasks_and_allocations(actor_role, user["login_id"])
+
 
 elif selected_module == "timesheets":
     if active_sub == "🗓️ My Timesheet":
