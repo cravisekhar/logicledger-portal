@@ -81,6 +81,69 @@ def _convert_deal_to_sow(sb, deal: dict, actor_id: str, tenant_id: str):
     )
     return new_pid
 
+def _render_opp_resource_breakup(sb, deal: dict, tenant_id: str, can_manage: bool):
+    """Expandable staffing plan inside a pipeline deal so Sales can specify proposed roles & rates."""
+    opp_id = deal["id"]
+    res_rows = (
+        sb.table("ll_opportunity_resources")
+        .select("*")
+        .eq("opportunity_id", opp_id)
+        .order("start_date")
+        .execute()
+        .data or []
+    )
+    curr = deal.get("currency", "INR")
+    with st.expander(f"👥 Proposed Resource Breakup ({len(res_rows)} roles)", expanded=False):
+        if res_rows:
+            for rr in res_rows:
+                rc1, rc2, rc3, rc4 = st.columns([3, 2, 2.5, 0.8])
+                rc1.markdown(f"**{rr['role_title']}** ({rr['headcount']} FTE @ {rr['allocation_pct']}%)")
+                rc2.caption(f"Rate: {curr} {float(rr['bill_rate']):,.0f}/hr")
+                rc3.caption(f"{rr['start_date']} → {rr['end_date']}")
+                if can_manage and rc4.button("🗑️", key=f"del_ores_{rr['id']}"):
+                    sb.table("ll_opportunity_resources").delete().eq("id", rr["id"]).execute()
+                    st.rerun()
+        else:
+            st.caption("No resource breakup added yet. Add roles below for accurate monthly revenue forecasting.")
+
+        if can_manage:
+            l1, i1, l2, i2 = form_row_2col()
+            field_label(l1, "Role / Skill")
+            r_title = i1.text_input("Role", placeholder="e.g., Sr. Java Developer", key=f"rt_{opp_id}", label_visibility="collapsed")
+            field_label(l2, "Hourly Bill Rate")
+            r_rate = i2.number_input("Rate", min_value=0.0, step=250.0, value=2500.0, key=f"rr_{opp_id}", label_visibility="collapsed")
+
+            l1, i1, l2, i2 = form_row_2col()
+            field_label(l1, "Headcount (FTE)")
+            r_hc = i1.number_input("FTE", min_value=0.25, max_value=50.0, step=0.25, value=1.0, key=f"rh_{opp_id}", label_visibility="collapsed")
+            field_label(l2, "Allocation %")
+            r_alloc = i2.number_input("Alloc%", min_value=10, max_value=100, step=10, value=100, key=f"ra_{opp_id}", label_visibility="collapsed")
+
+            l1, i1, l2, i2 = form_row_2col()
+            field_label(l1, "Start Date")
+            default_s = datetime.date.fromisoformat(str(deal["expected_start_date"])) if deal.get("expected_start_date") else datetime.date.today()
+            r_sd = i1.date_input("Start", value=default_s, key=f"rs_{opp_id}", label_visibility="collapsed")
+            field_label(l2, "End Date")
+            r_ed = i2.date_input("End", value=default_s + datetime.timedelta(days=90), key=f"re_{opp_id}", label_visibility="collapsed")
+
+            if st.button("➕ Add Proposed Role", key=f"add_ores_{opp_id}"):
+                if not r_title.strip():
+                    st.error("Role / Skill is required.")
+                elif r_ed < r_sd:
+                    st.error("End Date must be after Start Date.")
+                else:
+                    sb.table("ll_opportunity_resources").insert({
+                        "tenant_id": tenant_id,
+                        "opportunity_id": opp_id,
+                        "role_title": r_title.strip(),
+                        "headcount": r_hc,
+                        "allocation_pct": int(r_alloc),
+                        "bill_rate": r_rate,
+                        "start_date": str(r_sd),
+                        "end_date": str(r_ed),
+                    }).execute()
+                    st.rerun()
+
 
 def render_crm_pipeline(actor_id: str, tenant_id: str, can_manage: bool = True, active_sub: str = "📊 Pipeline Board"):
     sb = get_supabase()
@@ -238,3 +301,5 @@ def render_crm_pipeline(actor_id: str, tenant_id: str, can_manage: bool = True, 
                 c4.success(f"✅ Converted -> `{r.get('converted_project_id') or 'SOW Created'}`")
             elif r["stage"] == "Closed Lost":
                 c4.error("Closed Lost (0%)")
+        
+            _render_opp_resource_breakup(sb, r.to_dict(), tenant_id, can_manage)
