@@ -5,6 +5,10 @@ MODULE_REGISTRY = {
         "label": "🏠 Executive Home",
         "description": "Role-based KPI dashboards and Looker Studio BI embeds",
     },
+    "pipeline": {
+        "label": "🎯 Pipeline & CRM",
+        "description": "Lead capture, opportunity probability stages, and 1-click SOW conversion",
+    },
     "projects": {
         "label": "📁 Projects & SOWs",
         "description": "Project intake, Maker-Checker approvals, and Master SOW Ledger",
@@ -48,7 +52,7 @@ PERMISSION_REGISTRY = {
     "can_manage_hr": "Manage Employee HR Profiles, Leave Policies & Holidays",
     "can_view_hr_reports": "View HR Leave Balances, OOO & Payroll LOP Reports",
     "can_view_compensation": "View & Edit Confidential Employee CTC & Loaded Cost Rates",
-
+    "can_manage_pipeline": "Create & Manage Sales Leads, Opportunities & Deal Conversions",
 
 }
 
