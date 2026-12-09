@@ -489,7 +489,7 @@ with st.sidebar:
                 + (["🏖️ HR & Leave Reports"] if can_hr_rep else [])
             )
         ),
-        "billing": ["⚡ Unbilled WIP", "📄 Invoices & Credit Notes", "📊 RevRec & Deferred", "💳 Expense Claims & Approvals", "🏛️ Tax & Bank Profile"], "📈 Revenue Forecast",
+        "billing": ["⚡ Unbilled WIP", "📄 Invoices & Credit Notes", "📊 RevRec & Deferred", "💳 Expense Claims & Approvals", "🏛️ Tax & Bank Profile", "📈 Revenue Forecast"], 
         "admin": ["🔐 Orgs & Roles", "🛡️ Period Lock & Settings", "🧩 Custom Fields", "📜 Audit Trail"],
         "hr": (
             (["👥 Team Directory"] if (perms.get("can_manage_users_roles") or user["role"] in ("super_admin", "admin", "hr_manager")) else [])
