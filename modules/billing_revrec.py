@@ -5,6 +5,8 @@ from datetime import date, timedelta
 from shared.db import get_supabase
 from shared.invoice_pdf import generate_invoice_pdf_bytes
 from modules.governance_ops import is_date_in_locked_period, get_org_settings
+from modules.governance_ops import is_date_in_locked_period, get_org_settings
+from modules.revenue_forecast import render_revenue_forecast
 
 
 DB_DAY_COLS = ["mon_hrs", "tue_hrs", "wed_hrs", "thu_hrs", "fri_hrs", "sat_hrs", "sun_hrs"]
@@ -433,18 +435,22 @@ def render_billing_revrec(actor_login_id: str, sub_view: str | None = None):
     sb = get_supabase()
     tenant_id = st.session_state.get("active_tenant_id") or "TENANT-DEFAULT"
     seller = _get_seller_profile(sb, tenant_id)
-    if sub_view == "⚡ Unbilled WIP":
+    clean_sub = (sub_view or "").strip()
+
+    if clean_sub == "⚡ Unbilled WIP":
         _render_run_billing(sb, tenant_id, actor_id=actor_login_id, seller=seller)
-    elif sub_view == "📄 Invoices & Credit Notes":
+    elif clean_sub == "📄 Invoices & Credit Notes":
         _render_invoice_ledger(sb, tenant_id, actor_id=actor_login_id, seller=seller)
-    elif sub_view == "📊 RevRec & Deferred":
+    elif clean_sub == "📊 RevRec & Deferred":
         _render_revrec_ledger(sb, tenant_id)
-    elif sub_view == "🏛️ Tax & Bank Profile":
+    elif clean_sub == "📈 Revenue Forecast":
+        render_revenue_forecast(sb, tenant_id)
+    elif clean_sub == "🏛️ Tax & Bank Profile":
         _render_seller_settings(sb, tenant_id, seller)
     else:
-        t_wip, t_inv, t_rr, t_cfg = st.tabs([
+        t_wip, t_inv, t_rr, t_fc, t_cfg = st.tabs([
             "⚡ Unbilled WIP & Run Billing", "📄 Invoice & Credit Note Ledger",
-            "📊 RevRec & Deferred Revenue", "🏛️ Tax & Bank Profile"
+            "📊 RevRec & Deferred Revenue", "📈 Revenue Forecast", "🏛️ Tax & Bank Profile"
         ])
         with t_wip:
             _render_run_billing(sb, tenant_id, actor_login_id, seller)
@@ -452,8 +458,11 @@ def render_billing_revrec(actor_login_id: str, sub_view: str | None = None):
             _render_invoice_ledger(sb, tenant_id, actor_login_id, seller)
         with t_rr:
             _render_revrec_ledger(sb, tenant_id)
+        with t_fc:
+            render_revenue_forecast(sb, tenant_id)
         with t_cfg:
             _render_seller_settings(sb, tenant_id, seller)
+
 
 def render_client_portal_reports(client_name: str):
     sb = get_supabase()
