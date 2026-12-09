@@ -19,6 +19,9 @@ def get_org_settings(sb, tenant_id: str) -> dict:
         "po_burn_alert_pct": 80,
         "standard_weekly_hours": 40.0,
         "require_client_ts_ack": False,
+        "forecast_min_probability": 75,
+        "running_realization_pct": 95,
+        "pipeline_realization_pct": 80,
     }
     if not tenant_id:
         return defaults
@@ -440,6 +443,27 @@ def _render_org_settings_tab(sb, tenant_id: str, current_user: dict):
             value=bool(cfg["require_client_ts_ack"]),
         )
 
+        st.markdown("#### 3. Revenue Forecast Controls (Billing & Pipeline)")
+        f1, f2, f3 = st.columns(3)
+        f_cutoff = f1.number_input(
+            "Pipeline Inclusion Cutoff (%)",
+            min_value=0, max_value=100, step=5,
+            value=int(cfg.get("forecast_min_probability", 75)),
+            help="Only open pipeline deals with Win Probability >= this % enter the Revenue Forecast.",
+        )
+        f_run_real = f2.number_input(
+            "Running Projects Realization (%)",
+            min_value=10, max_value=100, step=5,
+            value=int(cfg.get("running_realization_pct", 95)),
+            help="Accounts for leaves/holidays on active billable project allocations.",
+        )
+        f_pipe_real = f3.number_input(
+            "Pipeline Projects Realization (%)",
+            min_value=10, max_value=100, step=5,
+            value=int(cfg.get("pipeline_realization_pct", 80)),
+            help="Accounts for ramp-up, leaves & holidays on included pipeline deals.",
+        )
+
         allow_org_unlock = bool(cfg["allow_org_admin_audit_unlock"])
         if role == "super_admin":
             st.markdown("#### 3. Super Admin Platform Controls")
@@ -458,6 +482,10 @@ def _render_org_settings_tab(sb, tenant_id: str, current_user: dict):
                 "po_burn_alert_pct": int(po_pct),
                 "standard_weekly_hours": float(wk_hrs),
                 "require_client_ts_ack": req_ack,
+                "forecast_min_probability": int(f_cutoff),
+                "running_realization_pct": int(f_run_real),
+                "pipeline_realization_pct": int(f_pipe_real),
+
                 "updated_by": actor,
                 "updated_at": datetime.utcnow().isoformat(),
             }
