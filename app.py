@@ -273,24 +273,26 @@ st.markdown("""
         border-radius: 999px; font-size: 0.72rem; font-weight: 600; margin-right: 8px;
     }
 
-    /* Compact light-gray sub-menu styling (no extra spacing or bars) */
+    /* Distinct light-gray indented sub-menu items */
     [data-testid="stSidebar"] [data-testid="stVerticalBlock"] {
       gap: 0.15rem !important;
     }
-    [data-testid="stSidebar"] button[kind="secondary"]:has(p:first-child) {
-      padding-left: 10px !important;
-    }
-    [data-testid="stSidebar"] .ll-sub-item button {
-      background-color: #F1F5F9 !important;
-      margin-left: 14px !important;
-      width: calc(100% - 14px) !important;
-      font-size: 0.84rem !important;
+    [data-testid="stSidebar"] [class*="st-key-sub_btn_"] button {
+      background-color: #EEF2F6 !important;
+      border-left: 2px solid #94A3B8 !important;
+      margin-left: 12px !important;
+      width: calc(100% - 12px) !important;
+      font-size: 13px !important;
       padding: 4px 10px !important;
       min-height: 30px !important;
-      border-radius: 6px !important;
+      border-radius: 0 6px 6px 0 !important;
     }
-    [data-testid="stSidebar"] .ll-sub-item button[kind="primary"] {
+    [data-testid="stSidebar"] [class*="st-key-sub_btn_"] button:hover {
+      background-color: #E2E8F0 !important;
+    }
+    [data-testid="stSidebar"] [class*="st-key-sub_btn_"] button[kind="primary"] {
       background-color: #EFF6FF !important;
+      border-left: 3px solid #2563EB !important;
       color: #1D4ED8 !important;
     }
 
@@ -440,7 +442,7 @@ tenant_rec, role_rec = None, None
 all_tenants, all_roles = _cached_tenants_and_roles()
 
 with st.sidebar:
-    st.markdown("<h3 style='margin:0; padding:0;'>📊 LogicLedger</h3>", unsafe_allow_html=True)
+    st.markdown("<h3 style='margin:-32px 0 8px 4px; padding:0; font-size:1.15rem;'>📊 LogicLedger</h3>", unsafe_allow_html=True)
     if user["role"] == "super_admin":
         if all_tenants:
             t_map = {t["tenant_id"]: f"🏢 {t['company_name']}" for t in all_tenants}
