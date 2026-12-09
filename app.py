@@ -472,10 +472,7 @@ with st.sidebar:
             if can_app_proj else ["📝 New Project Intake", "👥 Resource Allocations", "🤝 C2C Subcontractors", "📝 Change Requests", "🚨 PO & Burn Alerts"]
         ),
 
-        "resources": (
-            ["👥 Team Directory", "🧑‍💻 Tasks & Assignments"]
-            if (perms.get("can_manage_users_roles") or user["role"] in ("super_admin", "admin")) else ["🧑‍💻 Tasks & Assignments"]
-        ),
+        "resources": ["🧑‍💻 Tasks & Assignments"],
         "timesheets": (
             (["🗓️ My Timesheet"] if user.get("timesheet_enabled", True) else [])
             + (["✅ Approval Queue"] if perms.get("can_approve_timesheets") else [])
@@ -490,7 +487,11 @@ with st.sidebar:
         ),
         "billing": ["⚡ Unbilled WIP", "📄 Invoices & Credit Notes", "📊 RevRec & Deferred", "💳 Expense Claims & Approvals", "🏛️ Tax & Bank Profile"],
         "admin": ["🔐 Orgs & Roles", "🛡️ Period Lock & Settings", "🧩 Custom Fields", "📜 Audit Trail"],
-        "hr": ["🏖️ Leave & Balances", "🕒 Attendance & Shifts", "🪪 HR Directory & Holidays", "🏆 Appreciations"],
+        "hr": (
+            (["👥 Team Directory"] if (perms.get("can_manage_users_roles") or user["role"] in ("super_admin", "admin", "hr_manager")) else [])
+            + ["🏖️ Leave & Balances", "🕒 Attendance & Shifts", "🪪 HR Directory & Holidays", "🏆 Appreciations"]
+        ),
+
 
     }
 
@@ -624,10 +625,7 @@ elif selected_module == "projects":
 
 elif selected_module == "resources":
     actor_role = "admin" if can_app_proj else "pm"
-    if active_sub == "👥 Team Directory":
-        render_team_management()
-    else:
-        render_tasks_and_allocations(actor_role, user["login_id"])
+    render_tasks_and_allocations(actor_role, user["login_id"])
 
 elif selected_module == "timesheets":
     if active_sub == "🗓️ My Timesheet":
@@ -679,7 +677,9 @@ elif selected_module == "billing":
 
 elif selected_module == "hr":
     can_manage_hr = bool(perms.get("can_manage_hr")) or user["role"] in ("super_admin", "hr_manager")
-    if active_sub == "🕒 Attendance & Shifts":
+    if active_sub == "👥 Team Directory":
+        render_team_management()
+    elif active_sub == "🕒 Attendance & Shifts":
         render_attendance_and_shifts(user, effective_tenant_id, can_manage_hr)
     elif active_sub == "🏆 Appreciations":
         render_appreciation_wall(user, effective_tenant_id)
