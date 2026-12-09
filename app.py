@@ -273,6 +273,28 @@ st.markdown("""
         border-radius: 999px; font-size: 0.72rem; font-weight: 600; margin-right: 8px;
     }
 
+    /* Distinct indented sub-menu drawer inside sidebar */
+    [data-testid="stSidebar"] div:has(> .ll-sub-marker) {
+      background-color: #EFF6FF !important;
+      border-left: 2.5px solid #2563EB !important;
+      border-radius: 0 8px 8px 0 !important;
+      margin: 2px 0 8px 14px !important;
+      padding: 4px 6px 6px 8px !important;
+    }
+    [data-testid="stSidebar"] div:has(> .ll-sub-marker) button {
+      font-size: 0.82rem !important;
+      padding: 5px 8px !important;
+      min-height: 30px !important;
+    }
+    [data-testid="stSidebar"] div:has(> .ll-sub-marker) button[kind="secondary"] {
+      background-color: transparent !important;
+      color: #334155 !important;
+    }
+    [data-testid="stSidebar"] div:has(> .ll-sub-marker) button[kind="secondary"]:hover {
+      background-color: #DBEAFE !important;
+      color: #1D4ED8 !important;
+    }
+
     </style>
 """, unsafe_allow_html=True)
 
@@ -474,10 +496,15 @@ with st.sidebar:
     }
 
     st.divider()
+    if "expanded_menu" not in st.session_state:
+        st.session_state.expanded_menu = st.session_state.active_module
+
     for mod_key in allowed_modules:
         has_subs = mod_key in sub_menus and len(sub_menus[mod_key]) > 1
         is_active = (st.session_state.active_module == mod_key)
-        caret = ("▾ " if is_active else "▸ ") if has_subs else ""
+        is_expanded = has_subs and (st.session_state.expanded_menu == mod_key)
+        caret = ("▾ " if is_expanded else "▸ ") if has_subs else ""
+
         if st.button(
             f"{caret}{MODULE_REGISTRY[mod_key]['label']}",
             key=f"nav_btn_{mod_key}",
@@ -485,26 +512,38 @@ with st.sidebar:
             use_container_width=True,
         ):
             clear_drilldown()
-            st.session_state.active_module = mod_key
-            st.session_state.active_sub = sub_menus.get(mod_key, [None])[0]
+            if has_subs:
+                if is_expanded:
+                    st.session_state.expanded_menu = None
+                else:
+                    st.session_state.expanded_menu = mod_key
+                    st.session_state.active_module = mod_key
+                    if st.session_state.get("active_sub") not in sub_menus[mod_key]:
+                        st.session_state.active_sub = sub_menus[mod_key][0]
+            else:
+                st.session_state.active_module = mod_key
+                st.session_state.active_sub = sub_menus.get(mod_key, [None])[0]
             st.rerun()
-    
-        if is_active and has_subs:
+
+        if is_expanded:
             subs = sub_menus[mod_key]
             if st.session_state.get("active_sub") not in subs:
                 st.session_state.active_sub = subs[0]
-            for s_item in subs:
-                is_sub_act = (st.session_state.active_sub == s_item)
-                prefix = "\u00A0\u00A0\u00A0• " if is_sub_act else "\u00A0\u00A0\u00A0› "
-                if st.button(
-                    f"{prefix}{s_item}",
-                    key=f"sub_btn_{mod_key}_{s_item}",
-                    type="primary" if is_sub_act else "secondary",
-                    use_container_width=True,
-                ):
-                    clear_drilldown()
-                    st.session_state.active_sub = s_item
-                    st.rerun()
+            with st.container():
+                st.markdown("<div class='ll-sub-marker' style='display:none;'></div>", unsafe_allow_html=True)
+                for s_item in subs:
+                    is_sub_act = (st.session_state.active_sub == s_item)
+                    prefix = "• " if is_sub_act else "› "
+                    if st.button(
+                        f"{prefix}{s_item}",
+                        key=f"sub_btn_{mod_key}_{s_item}",
+                        type="primary" if is_sub_act else "secondary",
+                        use_container_width=True,
+                    ):
+                        clear_drilldown()
+                        st.session_state.active_module = mod_key
+                        st.session_state.active_sub = s_item
+                        st.rerun()
 
 selected_module = st.session_state.active_module
 active_sub = st.session_state.get("active_sub", "")
