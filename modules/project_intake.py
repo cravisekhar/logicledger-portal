@@ -149,22 +149,40 @@ def render_pm_project_request(pm_login_id: str):
             with st.expander(f"❌ {r_proj['project_code']} — {r_proj['project_name']} (Action Required)", expanded=True):
                 st.error(f"**Admin Rejection Remarks:** {r_proj.get('admin_remarks') or 'Please review and update.'}")
                 with st.form(f"resubmit_proj_{r_proj['project_id']}"):
-                    rc1, rc2, rc3 = st.columns(3)
-                    r_client = rc1.text_input("Client Name *", value=str(r_proj.get("client_name") or ""))
-                    r_name = rc1.text_input("Project Name *", value=str(r_proj.get("project_name") or ""))
+                    l1, i1, l2, i2 = form_row_2col()
+                    field_label(l1, "Client Name *")
+                    r_client = i1.text_input("Client Name", value=str(r_proj.get("client_name") or ""), label_visibility="collapsed")
+                    field_label(l2, "Project Name *")
+                    r_name = i2.text_input("Project Name", value=str(r_proj.get("project_name") or ""), label_visibility="collapsed")
+
+                    l3, i3, l4, i4 = form_row_2col()
+                    field_label(l3, "Billing Model *")
                     models = ["T&M", "Monthly Retainer", "Fixed Milestone"]
                     cur_m = str(r_proj.get("billing_model", "T&M"))
-                    r_model = rc2.selectbox("Billing Model *", models, index=models.index(cur_m) if cur_m in models else 0)
+                    r_model = i3.selectbox("Billing Model", models, index=models.index(cur_m) if cur_m in models else 0, label_visibility="collapsed")
+                    field_label(l4, "Currency *")
                     currencies = ["INR", "USD", "GBP", "EUR", "AED"]
                     cur_c = str(r_proj.get("currency", "INR"))
-                    r_curr = rc2.selectbox("Currency *", currencies, index=currencies.index(cur_c) if cur_c in currencies else 0)
-                    r_val = rc3.number_input("Total Contract Value *", value=float(r_proj.get("contract_value") or 0), step=1000.0)
-                    r_cap = rc3.number_input("Cap Hours *", value=float(r_proj.get("cap_hours") or 0), step=10.0)
-                    rd1, rd2 = st.columns(2)
-                    r_start = rd1.date_input("Start Date *", value=date.fromisoformat(str(r_proj["start_date"])[:10]))
-                    r_end = rd2.date_input("End Date *", value=date.fromisoformat(str(r_proj["end_date"])[:10]))
-                    r_file = st.file_uploader("Replace SOW Document (Optional)", type=["pdf", "docx"], key=f"rfile_{r_proj['project_id']}")
-                    r_notes = st.text_area("Updated Scope / Response Notes", value=str(r_proj.get("pm_notes") or ""))
+                    r_curr = i4.selectbox("Currency", currencies, index=currencies.index(cur_c) if cur_c in currencies else 0, label_visibility="collapsed")
+
+                    l5, i5, l6, i6 = form_row_2col()
+                    field_label(l5, "Contract Value *")
+                    r_val = i5.number_input("Contract Value", value=float(r_proj.get("contract_value") or 0), step=1000.0, label_visibility="collapsed")
+                    field_label(l6, "Cap Hours *")
+                    r_cap = i6.number_input("Cap Hours", value=float(r_proj.get("cap_hours") or 0), step=10.0, label_visibility="collapsed")
+
+                    l7, i7, l8, i8 = form_row_2col()
+                    field_label(l7, "Start Date *")
+                    r_start = i7.date_input("Start Date", value=date.fromisoformat(str(r_proj["start_date"])[:10]), label_visibility="collapsed")
+                    field_label(l8, "End Date *")
+                    r_end = i8.date_input("End Date", value=date.fromisoformat(str(r_proj["end_date"])[:10]), label_visibility="collapsed")
+
+                    l9, i9, l10, i10 = form_row_2col()
+                    field_label(l9, "Replace SOW")
+                    r_file = i9.file_uploader("Replace SOW", type=["pdf", "docx"], key=f"rfile_{r_proj['project_id']}", label_visibility="collapsed")
+                    field_label(l10, "Response Notes")
+                    r_notes = i10.text_area("Response Notes", value=str(r_proj.get("pm_notes") or ""), label_visibility="collapsed")
+
                     if st.form_submit_button("Resubmit Project for Approval", type="primary"):
                         if r_end < r_start:
                             st.error("End Date cannot be earlier than Start Date.")
@@ -252,19 +270,28 @@ def render_admin_project_approvals(admin_login_id: str):
                     st.markdown(f"[Open / Download Attached SOW Contract]({signed_url})")
 
                 with st.form(f"approve_form_{proj['project_id']}"):
-                    v1, v2, v3, v4 = st.columns(4)
-                    ver_val = v1.number_input("Verified Contract Value", value=float(proj["contract_value"]), step=1000.0)
-                    ver_hrs = v2.number_input("Verified Cap Hours", value=float(proj["cap_hours"]), step=10.0)
-                    overage_rate = v3.number_input("Overage Rate / Hr", value=0.0, step=100.0)
-                    tax_type = v4.selectbox("Tax Rule", ["18% GST", "0% Export (LUT)", "0% SEZ", "Exempt"])
+                    l1, i1, l2, i2 = form_row_2col()
+                    field_label(l1, "Verified Value")
+                    ver_val = i1.number_input("Verified Value", value=float(proj["contract_value"]), step=1000.0, label_visibility="collapsed")
+                    field_label(l2, "Verified Cap Hrs")
+                    ver_hrs = i2.number_input("Verified Cap Hrs", value=float(proj["cap_hours"]), step=10.0, label_visibility="collapsed")
 
-                    m1, m2 = st.columns([1, 3])
-                    target_margin = m1.number_input("Target Margin %", value=35.0, step=1.0)
-                    admin_remarks = m2.text_input("Admin Verification Notes / Rejection Reason", placeholder="e.g., Verified against SOW Page 4.")
+                    l3, i3, l4, i4 = form_row_2col()
+                    field_label(l3, "Overage Rate/Hr")
+                    overage_rate = i3.number_input("Overage Rate", value=0.0, step=100.0, label_visibility="collapsed")
+                    field_label(l4, "Tax Rule")
+                    tax_type = i4.selectbox("Tax Rule", ["18% GST", "0% Export (LUT)", "0% SEZ", "Exempt"], label_visibility="collapsed")
+
+                    l5, i5, l6, i6 = form_row_2col()
+                    field_label(l5, "Target Margin %")
+                    target_margin = i5.number_input("Target Margin %", value=35.0, step=1.0, label_visibility="collapsed")
+                    field_label(l6, "Admin Notes")
+                    admin_remarks = i6.text_input("Admin Notes", placeholder="e.g., Verified against SOW Page 4.", label_visibility="collapsed")
 
                     b1, b2 = st.columns(2)
                     approve_btn = b1.form_submit_button("Approve & Activate Project", type="primary", use_container_width=True)
                     reject_btn = b2.form_submit_button("Reject / Send Back to PM", use_container_width=True)
+
 
                     if approve_btn:
                         sb.table("ll_projects").update({
@@ -319,29 +346,44 @@ def render_admin_project_approvals(admin_login_id: str):
                 if not can_edit_dates:
                     st.caption("🔒 Start/End Dates are locked for your role. Contact Super Admin for date-override permission.")
                 with st.form(f"edit_proj_form_{p_rec['project_id']}"):
-                    pc1, pc2, pc3, pc4 = st.columns(4)
-                    ep_client = pc1.text_input("Client Name", value=str(p_rec.get("client_name") or ""))
-                    ep_name = pc2.text_input("Project Name", value=str(p_rec.get("project_name") or ""))
+                    l1, i1, l2, i2 = form_row_2col()
+                    field_label(l1, "Client Name")
+                    ep_client = i1.text_input("Client Name", value=str(p_rec.get("client_name") or ""), label_visibility="collapsed")
+                    field_label(l2, "Project Name")
+                    ep_name = i2.text_input("Project Name", value=str(p_rec.get("project_name") or ""), label_visibility="collapsed")
+
+                    l3, i3, l4, i4 = form_row_2col()
+                    field_label(l3, "Billing Model")
                     models = ["T&M", "Monthly Retainer", "Fixed Milestone", "Non-Billable"]
                     cur_m = str(p_rec.get("billing_model", "T&M"))
-                    ep_model = pc3.selectbox("Billing Model", models, index=models.index(cur_m) if cur_m in models else 0)
+                    ep_model = i3.selectbox("Billing Model", models, index=models.index(cur_m) if cur_m in models else 0, label_visibility="collapsed")
+                    field_label(l4, "Status")
                     statuses = ["Pending Approval", "Active", "Rejected", "Closed"]
                     cur_s = str(p_rec.get("status", "Active"))
-                    ep_status = pc4.selectbox("Status", statuses, index=statuses.index(cur_s) if cur_s in statuses else 1)
+                    ep_status = i4.selectbox("Status", statuses, index=statuses.index(cur_s) if cur_s in statuses else 1, label_visibility="collapsed")
 
-                    pc5, pc6, pc7, pc8 = st.columns(4)
-                    ep_val = pc5.number_input("Contract Value", value=float(p_rec.get("contract_value") or 0), step=1000.0)
-                    ep_cap = pc6.number_input("Cap Hours", value=float(p_rec.get("cap_hours") or 0), step=10.0)
-                    ep_ovg = pc7.number_input("Overage Rate/Hr", value=float(p_rec.get("overage_rate") or 0), step=100.0)
+                    l5, i5, l6, i6 = form_row_2col()
+                    field_label(l5, "Contract Value")
+                    ep_val = i5.number_input("Contract Value", value=float(p_rec.get("contract_value") or 0), step=1000.0, label_visibility="collapsed")
+                    field_label(l6, "Cap Hours")
+                    ep_cap = i6.number_input("Cap Hours", value=float(p_rec.get("cap_hours") or 0), step=10.0, label_visibility="collapsed")
+
+                    l7, i7, l8, i8 = form_row_2col()
+                    field_label(l7, "Overage Rate/Hr")
+                    ep_ovg = i7.number_input("Overage Rate/Hr", value=float(p_rec.get("overage_rate") or 0), step=100.0, label_visibility="collapsed")
+                    field_label(l8, "Tax Rule")
                     taxes = ["18% GST", "0% Export (LUT)", "0% SEZ", "Exempt"]
                     cur_t = str(p_rec.get("tax_type", "18% GST"))
-                    ep_tax = pc8.selectbox("Tax Rule", taxes, index=taxes.index(cur_t) if cur_t in taxes else 0)
+                    ep_tax = i8.selectbox("Tax Rule", taxes, index=taxes.index(cur_t) if cur_t in taxes else 0, label_visibility="collapsed")
 
-                    pd1, pd2, _ = st.columns([1, 1, 2])
+                    l9, i9, l10, i10 = form_row_2col()
                     cur_start = date.fromisoformat(str(p_rec.get("start_date") or date.today())[:10])
                     cur_end = date.fromisoformat(str(p_rec.get("end_date") or date.today())[:10])
-                    ep_start = pd1.date_input("Start Date", value=cur_start, disabled=not can_edit_dates)
-                    ep_end = pd2.date_input("End Date", value=cur_end, disabled=not can_edit_dates)
+                    field_label(l9, "Start Date")
+                    ep_start = i9.date_input("Start Date", value=cur_start, disabled=not can_edit_dates, label_visibility="collapsed")
+                    field_label(l10, "End Date")
+                    ep_end = i10.date_input("End Date", value=cur_end, disabled=not can_edit_dates, label_visibility="collapsed")
+
 
                     if st.form_submit_button("💾 Save Project Update", type="primary"):
                         if can_edit_dates and ep_end < ep_start:
