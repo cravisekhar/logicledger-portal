@@ -97,7 +97,7 @@ def _render_opp_resource_breakup(sb, deal: dict, tenant_id: str, can_manage: boo
         if res_rows:
             for rr in res_rows:
                 rc1, rc2, rc3, rc4 = st.columns([3, 2, 2.5, 0.8])
-                rc1.markdown(f"**{rr['role_title']}** ({rr['headcount']} FTE @ {rr['allocation_pct']}%)")
+                rc1.markdown(f"**{rr['role_title']}** ({rr['headcount']} FTE @ {float(rr.get('weekly_hrs') or 40):.0f} hrs/wk)")
                 rc2.caption(f"Rate: {curr} {float(rr['bill_rate']):,.0f}/hr")
                 rc3.caption(f"{rr['start_date']} → {rr['end_date']}")
                 if can_manage and rc4.button("🗑️", key=f"del_ores_{rr['id']}"):
@@ -116,8 +116,9 @@ def _render_opp_resource_breakup(sb, deal: dict, tenant_id: str, can_manage: boo
             l1, i1, l2, i2 = form_row_2col()
             field_label(l1, "Headcount (FTE)")
             r_hc = i1.number_input("FTE", min_value=0.25, max_value=50.0, step=0.25, value=1.0, key=f"rh_{opp_id}", label_visibility="collapsed")
-            field_label(l2, "Allocation %")
-            r_alloc = i2.number_input("Alloc%", min_value=10, max_value=100, step=10, value=100, key=f"ra_{opp_id}", label_visibility="collapsed")
+            field_label(l2, "Weekly Hours / FTE")
+            r_whrs = i2.number_input("WkHrs", min_value=5.0, max_value=84.0, step=5.0, value=40.0, key=f"ra_{opp_id}", label_visibility="collapsed")
+
 
             l1, i1, l2, i2 = form_row_2col()
             field_label(l1, "Start Date")
@@ -137,11 +138,13 @@ def _render_opp_resource_breakup(sb, deal: dict, tenant_id: str, can_manage: boo
                         "opportunity_id": opp_id,
                         "role_title": r_title.strip(),
                         "headcount": r_hc,
-                        "allocation_pct": int(r_alloc),
+                        "weekly_hrs": float(r_whrs),
+                        "allocation_pct": int(round((float(r_whrs) / 40.0) * 100)),
                         "bill_rate": r_rate,
                         "start_date": str(r_sd),
                         "end_date": str(r_ed),
                     }).execute()
+
                     st.rerun()
 
 
