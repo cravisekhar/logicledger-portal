@@ -39,13 +39,14 @@ def _render_tenant_manager(supabase):
 
     with st.expander("➕ Onboard New Customer Organization", expanded=False):
         with st.form("new_tenant_form"):
-            c1, c2 = st.columns(2)
+            c1, c2, c3 = st.columns([2, 1, 1.5])
             company_name = c1.text_input("Company / Agency Name *")
-            allow_rb = c2.checkbox("Allow Company Admin to Create Custom Roles", value=True)
+            org_curr = c2.selectbox("Org Currency *", ["INR", "USD", "EUR", "GBP"], index=0)
+            allow_rb = c3.checkbox("Allow Company Admin to Create Custom Roles", value=True)
             sub_mods = st.multiselect(
                 "Subscribed Modules *",
                 options=list(MODULE_REGISTRY.keys()),
-                default=["home", "projects", "resources", "timesheets", "reports", "admin"],
+                default=["home", "pipeline", "projects", "resources", "timesheets", "billing", "hr", "reports", "admin"],
                 format_func=lambda k: MODULE_REGISTRY[k]["label"],
             )
             st.markdown("**Initial Company Admin Credentials**")
@@ -62,9 +63,11 @@ def _render_tenant_manager(supabase):
                     supabase.table("ll_tenants").insert({
                         "tenant_id": tid,
                         "company_name": company_name.strip(),
+                        "currency": org_curr,
                         "subscribed_modules": sub_mods,
                         "allow_admin_role_builder": allow_rb,
                     }).execute()
+
                     _seed_default_roles(supabase, tid, sub_mods)
                     supabase.table("ll_users").insert({
                         "login_id": admin_email.strip().lower(),
@@ -84,6 +87,7 @@ def _render_tenant_manager(supabase):
     if tenants:
         st.dataframe(
             [{"Tenant ID": t["tenant_id"], "Company": t["company_name"],
+              "Currency": t.get("currency") or "INR",
               "Admin Role Builder": "✅ Enabled" if t.get("allow_admin_role_builder") else "🔒 Locked",
               "Modules": ", ".join(t.get("subscribed_modules") or [])} for t in tenants],
             use_container_width=True, hide_index=True,
@@ -93,19 +97,26 @@ def _render_tenant_manager(supabase):
                                    (f"{t['company_name']} ({t['tenant_id']})" for t in tenants if t["tenant_id"] == x), x))
         if sel_tid:
             cur = next(t for t in tenants if t["tenant_id"] == sel_tid)
+            cur_c = cur.get("currency") or "INR"
+            c_opts = ["INR", "USD", "EUR", "GBP"]
             with st.form("edit_tenant_form"):
+                ec1, ec2 = st.columns([1, 2])
+                e_curr = ec1.selectbox("Organization Currency", c_opts, index=c_opts.index(cur_c) if cur_c in c_opts else 0)
+                e_rb = ec2.checkbox("Allow Company Admin to Create Custom Roles",
+                                    value=bool(cur.get("allow_admin_role_builder", True)))
                 e_mods = st.multiselect("Subscribed Modules", list(MODULE_REGISTRY.keys()),
                                         default=[m for m in (cur.get("subscribed_modules") or []) if m in MODULE_REGISTRY],
                                         format_func=lambda k: MODULE_REGISTRY[k]["label"])
-                e_rb = st.checkbox("Allow Company Admin to Create Custom Roles",
-                                   value=bool(cur.get("allow_admin_role_builder", True)))
                 if st.form_submit_button("Save Organization Changes", type="primary"):
                     supabase.table("ll_tenants").update({
-                        "subscribed_modules": e_mods, "allow_admin_role_builder": e_rb
+                        "currency": e_curr,
+                        "subscribed_modules": e_mods,
+                        "allow_admin_role_builder": e_rb,
                     }).eq("tenant_id", sel_tid).execute()
                     st.success("Organization updated!")
                     st.cache_data.clear()
                     st.rerun()
+
 def _render_role_builder(supabase, user: dict, effective_tenant_id: str | None, permissions: dict):
     st.subheader("🛡️ Custom Role & Permission Builder")
     if not permissions.get("can_manage_users_roles") and user.get("role") != "super_admin":
