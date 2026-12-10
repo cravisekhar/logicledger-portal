@@ -116,7 +116,9 @@ def render_pm_project_request(pm_login_id: str):
 
         l11, i11, l12, i12 = form_row_2col()
         field_label(l11, "Project Manager *")
-        sel_pm = pm_map[i11.selectbox("Project Manager", list(pm_map.keys()), label_visibility="collapsed")]
+        pm_keys = list(pm_map.keys())
+        pm_default = next((i for i, k in enumerate(pm_keys) if pm_map[k] == pm_login_id), 0)
+        sel_pm = pm_map[i11.selectbox("Project Manager", pm_keys, index=pm_default, label_visibility="collapsed")]
         field_label(l12, "Delivery Manager *")
         sel_dm = dm_map[i12.selectbox("Delivery Manager", list(dm_map.keys()), label_visibility="collapsed")]
 
@@ -140,7 +142,7 @@ def render_pm_project_request(pm_login_id: str):
                     stored_path = upload_contract_pdf(contract_file.getvalue(), contract_file.name, clean_code)
                     sb.table("ll_projects").insert({
                         "tenant_id": tenant_id, "project_code": clean_code, "client_name": client_name.strip(),
-                        "project_name": project_name.strip(), "is_global": False, "pm_login_id": pm_login_id,
+                        "project_name": project_name.strip(), "is_global": False,
                         "billing_model": billing_model, "start_date": str(start_date), "end_date": str(end_date),
                         "contract_value": contract_value, "currency": currency, "cap_hours": cap_hours,
                         "contract_file_path": stored_path, "pm_notes": pm_notes.strip(),
