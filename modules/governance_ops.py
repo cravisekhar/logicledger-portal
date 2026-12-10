@@ -494,18 +494,18 @@ def _render_org_settings_tab(sb, tenant_id: str, current_user: dict):
             st.rerun()
 
     if role in ("super_admin", "admin"):
-    st.divider()
-    st.markdown("#### 🧪 Enterprise UAT Data Generator")
-    st.caption(f"Populates `{tenant_id}` with 25 staff, 6 projects, 50 allocations, 8 weeks of timesheets, invoices, leaves & 6 pipeline deals.")
-    if st.button("🚀 Seed Full UAT Dataset Now", key="btn_run_uat_seed"):
-        with st.spinner("Seeding 25 staff, 6 projects, 50 allocations & 2 months of timesheets..."):
-            from shared.uat_seeder import run_enterprise_uat_seed
-            stats = run_enterprise_uat_seed(tenant_id, actor)
-        st.success(
-            f"Seeded **{stats['employees']} staff**, **{stats['projects']} projects**, "
-            f"**{stats['allocations']} allocations**, **{stats['timesheet_weeks']} timesheet weeks**, "
-            f"and **{stats['pipeline_deals']} pipeline deals** into `{tenant_id}`!"
-        )
+        st.divider()
+        st.markdown("#### 🧪 Enterprise UAT Data Generator")
+        st.caption(f"Populates `{tenant_id}` with 25 staff, 6 projects, 50 allocations, 8 weeks of timesheets, invoices, leaves & 6 pipeline deals.")
+        if st.button("🚀 Seed Full UAT Dataset Now", key="btn_run_uat_seed"):
+            with st.spinner("Seeding 25 staff, 6 projects, 50 allocations & 2 months of timesheets..."):
+                from shared.uat_seeder import run_enterprise_uat_seed
+                stats = run_enterprise_uat_seed(tenant_id, actor)
+            st.success(
+                f"Seeded **{stats['employees']} staff**, **{stats['projects']} projects**, "
+                f"**{stats['allocations']} allocations**, **{stats['timesheet_weeks']} timesheet weeks**, "
+                f"and **{stats['pipeline_deals']} pipeline deals** into `{tenant_id}`!"
+            )
 
 
 def render_governance_ops(current_user: dict, tenant_id: str, company_name: str = "LogicLedger Systems"):
