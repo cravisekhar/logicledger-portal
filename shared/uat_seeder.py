@@ -31,15 +31,11 @@ def run_enterprise_uat_seed(tenant_id: str = "TENANT-DEMO", actor_id: str = "adm
     today = date.today()
     cur_monday = today - timedelta(days=today.weekday())
 
-    # Reuse the current admin's password_hash so UAT accounts match your exact auth format & password
-    actor_row = sb.table("ll_users").select("password_hash").eq("login_id", actor_id).execute().data
-    pwd_hash = (
-        actor_row[0]["password_hash"]
-        if actor_row and actor_row[0].get("password_hash")
-        else hashlib.sha256("Demo@1234".encode()).hexdigest()
-    )
+    sample_rows = sb.table("ll_users").select("*").limit(1).execute().data or []
+    sample_cols = set(sample_rows[0].keys()) if sample_rows else set()
+    pwd_col = next((c for c in sample_cols if "pass" in c or "pwd" in c), None)
+    pwd_val = sample_rows[0][pwd_col] if (sample_rows and pwd_col) else hashlib.sha256("Demo@1234".encode()).hexdigest()
 
-    # 1. Seed 25 Employees + Profiles
     emp_ids = []
     for idx in range(25):
         fn, ln = FIRST_NAMES[idx], LAST_NAMES[idx]
@@ -47,18 +43,25 @@ def run_enterprise_uat_seed(tenant_id: str = "TENANT-DEMO", actor_id: str = "adm
         emp_ids.append(lid)
         role_code = "pm" if idx < 3 else ("hr_manager" if idx == 3 else "employee")
         spec = ROLES_SPEC[idx % len(ROLES_SPEC)]
-        sb.table("ll_users").upsert({
+
+        user_payload = {
             "login_id": lid,
             "tenant_id": tenant_id,
             "full_name": f"{fn} {ln}",
+            "display_name": f"{fn} {ln}",
             "email": f"{lid}@logicledgersystems.com",
             "role": role_code,
-            "password_hash": pwd_hash,
             "is_active": True,
             "timesheet_enabled": True,
             "must_change_password": False,
-        }, on_conflict="login_id").execute()
+        }
+        if pwd_col:
+            user_payload[pwd_col] = pwd_val
+        if sample_cols:
+            user_payload = {k: v for k, v in user_payload.items() if k in sample_cols}
 
+        sb.table("ll_users").upsert(user_payload, on_conflict="login_id").execute()
+        
         loaded_hr = round((spec[2] * 1.25) / 1920.0, 2)
         sb.table("ll_employee_profiles").upsert({
             "login_id": lid,
