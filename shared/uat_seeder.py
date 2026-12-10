@@ -1,6 +1,7 @@
+import hashlib
 import random
 from datetime import date, datetime, timedelta
-from shared.db import get_supabase, hash_password
+from shared.db import get_supabase
 
 FIRST_NAMES = [
     "Aarav", "Ananya", "Vikram", "Priya", "Rohan", "Neha", "Karthik", "Divya",
@@ -23,14 +24,20 @@ ROLES_SPEC = [
     ("Business Analyst", "Advisory & PMO", 1750000, 2600, 1020),
 ]
 
-
 def run_enterprise_uat_seed(tenant_id: str = "TENANT-DEMO", actor_id: str = "admin") -> dict:
     """Seeds realistic 2-month enterprise UAT dataset across all LogicLedger modules."""
     sb = get_supabase()
     rng = random.Random(20261209)
     today = date.today()
     cur_monday = today - timedelta(days=today.weekday())
-    pwd_hash = hash_password("Demo@1234")
+
+    # Reuse the current admin's password_hash so UAT accounts match your exact auth format & password
+    actor_row = sb.table("ll_users").select("password_hash").eq("login_id", actor_id).execute().data
+    pwd_hash = (
+        actor_row[0]["password_hash"]
+        if actor_row and actor_row[0].get("password_hash")
+        else hashlib.sha256("Demo@1234".encode()).hexdigest()
+    )
 
     # 1. Seed 25 Employees + Profiles
     emp_ids = []
