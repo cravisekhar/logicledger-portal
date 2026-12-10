@@ -1,7 +1,7 @@
 # modules/admin_rbac.py
 import uuid
 import streamlit as st
-from core.module_registry import MODULE_REGISTRY, PERMISSION_REGISTRY
+from core.module_registry import MODULE_REGISTRY, PERMISSION_REGISTRY, DEFAULT_EMPLOYEE_MODULES
 
 
 def _seed_default_roles(supabase, tenant_id: str, subscribed_modules: list[str]):
@@ -14,7 +14,7 @@ def _seed_default_roles(supabase, tenant_id: str, subscribed_modules: list[str])
         ("pm", ["home", "projects", "resources", "timesheets", "reports"],
          {"can_approve_projects": False, "can_edit_locked_project_fields": False, "can_approve_timesheets": True,
           "can_manage_users_roles": False, "view_financial_rates": True}),
-        ("employee", ["home", "timesheets"],
+        ("employee", DEFAULT_EMPLOYEE_MODULES,
          {"can_approve_projects": False, "can_edit_locked_project_fields": False, "can_approve_timesheets": False,
           "can_manage_users_roles": False, "view_financial_rates": False}),
         ("client", ["home", "reports"],
@@ -117,8 +117,53 @@ def _render_tenant_manager(supabase):
                     st.cache_data.clear()
                     st.rerun()
 
+def _module_checkboxes(available_mods: list[str], selected: list[str], key_prefix: str) -> list[str]:
+    st.markdown("**Module Access**")
+    cols = st.columns(3)
+    return [m for idx, m in enumerate(available_mods)
+            if cols[idx % 3].checkbox(MODULE_REGISTRY[m]["label"], value=m in selected, key=f"{key_prefix}_{m}")]
+
+
+def _render_group_assignment(supabase, effective_tenant_id: str, roles: list[dict], actor: dict):
+    st.markdown("#### 👤 Assign Users to Permission Groups")
+    users = [u for u in (supabase.table("ll_users").select("login_id, full_name, role, role_id, tenant_id, is_active").eq("tenant_id", effective_tenant_id).execute().data or [])
+             if u.get("role") != "super_admin"]
+    if not users or not roles:
+        st.info("Create users in HR → Team Directory and at least one group to assign access.")
+        return
+    role_by_id = {r["role_id"]: r["role_name"] for r in roles}
+    role_names = [r["role_name"] for r in roles]
+    grid = [{
+        "Login ID": u["login_id"], "Name": u.get("full_name") or u["login_id"],
+        "Active": bool(u.get("is_active", True)),
+        "Permission Group": role_by_id.get(u.get("role_id")) or (u.get("role") if u.get("role") in role_names else role_names[0]),
+    } for u in users]
+    edited = st.data_editor(
+        grid, hide_index=True, use_container_width=True, key=f"grp_assign_{effective_tenant_id}",
+        disabled=["Login ID", "Name", "Active"],
+        column_config={"Permission Group": st.column_config.SelectboxColumn("Permission Group", options=role_names, required=True)},
+    )
+    if st.button("💾 Save Group Assignments", type="primary", key="save_grp_assign"):
+        name_to_id = {r["role_name"]: r["role_id"] for r in roles}
+        cur = {g["Login ID"]: g["Permission Group"] for g in grid}
+        changed = 0
+        for row in edited:
+            if row["Login ID"] == actor.get("login_id") and row["Permission Group"] != cur[row["Login ID"]]:
+                st.warning("You cannot change your own permission group.")
+                continue
+            if row["Permission Group"] != cur[row["Login ID"]]:
+                supabase.table("ll_users").update({
+                    "role": row["Permission Group"], "role_id": name_to_id[row["Permission Group"]],
+                }).eq("login_id", row["Login ID"]).execute()
+                changed += 1
+        st.success(f"Updated {changed} user assignment(s).")
+        st.cache_data.clear()
+        st.rerun()
+
+
 def _render_role_builder(supabase, user: dict, effective_tenant_id: str | None, permissions: dict):
-    st.subheader("🛡️ Custom Role & Permission Builder")
+    st.subheader("🛡️ Permission Groups & Roles (ll_roles)")
+    st.caption("Create groups such as sales_exec, delivery_manager, finance_lead or hr_manager, toggle module access, then assign users. New employees default to Home + Timesheets only.")
     if not permissions.get("can_manage_users_roles") and user.get("role") != "super_admin":
         st.warning("Role creation is disabled for your account. Contact your Super Admin to enable this privilege.")
         return
@@ -131,15 +176,10 @@ def _render_role_builder(supabase, user: dict, effective_tenant_id: str | None, 
     available_mods = [m for m in MODULE_REGISTRY if m in (tenant.get("subscribed_modules") or [])]
     roles = supabase.table("ll_roles").select("*").eq("tenant_id", effective_tenant_id).order("created_at").execute().data or []
 
-    with st.expander("➕ Create New Custom Role", expanded=False):
+    with st.expander("➕ Create New Permission Group", expanded=False):
         with st.form("create_role_form"):
-            r_name = st.text_input("Role Name * (e.g., finance_lead, team_lead, hr_manager)")
-            r_mods = st.multiselect(
-                "Allowed Modules *",
-                options=available_mods,
-                default=["home", "timesheets"] if "timesheets" in available_mods else ["home"],
-                format_func=lambda k: MODULE_REGISTRY[k]["label"],
-            )
+            r_name = st.text_input("Group Name * (e.g., sales_exec, delivery_manager, finance_lead, hr_manager)")
+            r_mods = _module_checkboxes(available_mods, DEFAULT_EMPLOYEE_MODULES, "new_mod")
             st.markdown("**Granular Action Permissions**")
             r_perms = {}
             cols = st.columns(2)
@@ -161,7 +201,7 @@ def _render_role_builder(supabase, user: dict, effective_tenant_id: str | None, 
                         "permissions": r_perms,
                         "is_system_role": False,
                     }).execute()
-                    st.success(f"Custom role '{clean_name}' created!")
+                    st.success(f"Permission group '{clean_name}' created!")
                     st.cache_data.clear()
                     st.rerun()
 
@@ -174,21 +214,22 @@ def _render_role_builder(supabase, user: dict, effective_tenant_id: str | None, 
              for r in roles],
             use_container_width=True, hide_index=True,
         )
-        edit_rid = st.selectbox("Edit Existing Role", [""] + [r["role_id"] for r in roles],
-                                format_func=lambda x: "-- Select Role to Edit --" if not x else next(
+        edit_rid = st.selectbox("Edit Existing Group", [""] + [r["role_id"] for r in roles],
+                                format_func=lambda x: "-- Select Group to Edit --" if not x else next(
                                     (r["role_name"] for r in roles if r["role_id"] == x), x))
         if edit_rid:
             cur_r = next(r for r in roles if r["role_id"] == edit_rid)
-            with st.form("edit_role_form"):
-                u_mods = st.multiselect("Allowed Modules", options=available_mods,
-                                        default=[m for m in (cur_r.get("allowed_modules") or []) if m in available_mods],
-                                        format_func=lambda k: MODULE_REGISTRY[k]["label"])
+            with st.form(f"edit_role_form_{edit_rid}"):
+                u_mods = _module_checkboxes(available_mods, cur_r.get("allowed_modules") or [], f"ed_mod_{edit_rid}")
                 u_perms = {}
                 cols = st.columns(2)
                 cur_p = cur_r.get("permissions") or {}
                 for idx, (pkey, plabel) in enumerate(PERMISSION_REGISTRY.items()):
-                    u_perms[pkey] = cols[idx % 2].checkbox(plabel, value=bool(cur_p.get(pkey)), key=f"ed_perm_{pkey}")
-                if st.form_submit_button("Update Role Permissions", type="primary"):
+                    u_perms[pkey] = cols[idx % 2].checkbox(plabel, value=bool(cur_p.get(pkey)), key=f"ed_perm_{edit_rid}_{pkey}")
+                if st.form_submit_button("Update Group Access", type="primary"):
+                    if not u_mods:
+                        st.error("Select at least one module.")
+                        st.stop()
                     supabase.table("ll_roles").update({
                         "allowed_modules": u_mods, "permissions": u_perms
                     }).eq("role_id", edit_rid).execute()
@@ -196,10 +237,13 @@ def _render_role_builder(supabase, user: dict, effective_tenant_id: str | None, 
                     st.cache_data.clear()
                     st.rerun()
 
+    st.divider()
+    _render_group_assignment(supabase, effective_tenant_id, roles, user)
+
 
 def render_admin_rbac(supabase, user: dict, effective_tenant_id: str | None, permissions: dict):
     if user.get("role") == "super_admin":
-        t_org, t_roles = st.tabs(["🏢 Organizations & Subscriptions", "🛡️ Role & Permission Builder"])
+        t_org, t_roles = st.tabs(["🏢 Organizations & Subscriptions", "🛡️ Permission Groups & Roles (ll_roles)"])
         with t_org:
             _render_tenant_manager(supabase)
         with t_roles:

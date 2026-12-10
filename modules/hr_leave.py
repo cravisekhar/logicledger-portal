@@ -219,87 +219,8 @@ def _render_hr_profiles_and_holidays(sb, tenant_id: str, actor_id: str, can_mana
                  if (u.get("tenant_id") or "TENANT-DEFAULT") == tenant_id and u.get("role") != "client"]
         profs = {p["login_id"]: p for p in (sb.table("ll_employee_profiles").select("*").eq("tenant_id", tenant_id).execute().data or [])}
 
-        if can_manage_hr and users:
-            with st.expander("✏️ Edit Employee HR Profile & Custom Fields", expanded=True):
-                u_opts = {f"{u.get('full_name') or u['login_id']} ({u['login_id']})": u for u in users}
-                sel_u = u_opts[st.selectbox("Select Employee", list(u_opts.keys()), key="hr_prof_sel")]
-                cur_p = profs.get(sel_u["login_id"], {})
-                with st.form("save_hr_profile_form"):
-                    l1, i1, l2, i2 = form_row_2col()
-                    field_label(l1, "Employee Code")
-                    emp_code = i1.text_input("Employee Code", value=str(cur_p.get("emp_code") or ""), label_visibility="collapsed")
-                    field_label(l2, "Designation")
-                    desig = i2.text_input("Designation", value=str(cur_p.get("designation") or "Consultant"), label_visibility="collapsed")
-
-                    l3, i3, l4, i4 = form_row_2col()
-                    field_label(l3, "Department")
-                    dept = i3.text_input("Department", value=str(cur_p.get("department") or "Delivery"), label_visibility="collapsed")
-                    field_label(l4, "Employment Type")
-                    emp_types = ["Full-Time FTE", "C2C Contractor", "Fixed-Term Intern", "Part-Time"]
-                    e_type = i4.selectbox("Employment Type", emp_types, index=emp_types.index(cur_p["employment_type"]) if cur_p.get("employment_type") in emp_types else 0, label_visibility="collapsed")
-
-                    l5, i5, l6, i6 = form_row_2col()
-                    field_label(l5, "Work Location")
-                    loc = i5.text_input("Work Location", value=str(cur_p.get("work_location") or "Hyderabad - India"), label_visibility="collapsed")
-                    field_label(l6, "Probation Status")
-                    prob_opts = ["Confirmed", "Probation"]
-                    prob = i6.selectbox("Probation Status", prob_opts, index=prob_opts.index(cur_p["probation_status"]) if cur_p.get("probation_status") in prob_opts else 0, label_visibility="collapsed")
-
-                    l7, i7, l8, i8 = form_row_2col()
-                    field_label(l7, "Date of Joining")
-                    doj = i7.date_input("Date of Joining", value=date.fromisoformat(str(cur_p["date_of_joining"])[:10]) if cur_p.get("date_of_joining") else date.today(), label_visibility="collapsed")
-                    field_label(l8, "Emergency Contact")
-                    emg = i8.text_input("Emergency Contact", value=str(cur_p.get("emergency_contact") or ""), label_visibility="collapsed")
-
-                    perms_now = st.session_state.get("active_permissions") or {}
-                    role_now = (st.session_state.get("auth_user") or {}).get("role", "")
-                    can_view_comp = bool(perms_now.get("can_view_compensation")) or role_now == "super_admin"
-                    ctc_val = float(cur_p.get("annual_ctc") or 0.0)
-                    mult_val = float(cur_p.get("overhead_multiplier") or 1.25)
-                    std_hrs = float(cur_p.get("standard_annual_hrs") or 1920.0)
-                    c_curr = str(cur_p.get("cost_currency") or "INR")
-                    if can_view_comp:
-                        st.markdown("##### 🔒 Confidential Compensation & Loaded Cost Rate")
-                        sc1, si1, sc2, si2 = form_row_2col()
-                        field_label(sc1, "Cost Currency")
-                        c_curr = si1.selectbox("Cost Currency", ["INR", "USD", "GBP", "EUR", "AED"], index=["INR", "USD", "GBP", "EUR", "AED"].index(c_curr) if c_curr in ["INR", "USD", "GBP", "EUR", "AED"] else 0, label_visibility="collapsed")
-                        field_label(sc2, "Annual CTC")
-                        ctc_val = si2.number_input("Annual CTC", min_value=0.0, value=ctc_val, step=50000.0, label_visibility="collapsed")
-
-                        sc3, si3, sc4, si4 = form_row_2col()
-                        field_label(sc3, "Overhead Multiplier")
-                        mult_val = si3.number_input("Overhead Multiplier", min_value=1.0, max_value=2.5, value=mult_val, step=0.05, label_visibility="collapsed")
-                        field_label(sc4, "Annual Capacity Hrs")
-                        std_hrs = si4.number_input("Annual Capacity Hrs", min_value=500.0, value=std_hrs, step=40.0, label_visibility="collapsed")
-
-                    loaded_hr = round((ctc_val * mult_val) / std_hrs, 2) if std_hrs > 0 else 0.0
-                    if can_view_comp:
-                        st.caption(f"💡 Auto-Calculated Loaded Cost Rate: **{c_curr} {loaded_hr:,.2f} / hr** (Automatically synced to Project Allocations & P&L)")
-
-
-                    
-                    cf_vals, missing_cf = render_custom_field_inputs(sb, tenant_id, "employee_profiles", cur_p.get("custom_data"), key_prefix="hr_cf")
-
-                    if st.form_submit_button("Save HR Profile", type="primary"):
-                        if missing_cf:
-                            st.error(f"Missing required custom fields: {', '.join(missing_cf)}")
-                        else:
-                            sb.table("ll_employee_profiles").upsert({
-                                "login_id": sel_u["login_id"], "tenant_id": tenant_id,
-                                "emp_code": emp_code.strip(), "designation": desig.strip(), "department": dept.strip(),
-                                "employment_type": e_type, "work_location": loc.strip(),
-                                "date_of_joining": str(doj), "probation_status": prob,
-                                "emergency_contact": emg.strip(),
-                                "cost_currency": c_curr, "annual_ctc": ctc_val,
-                                "overhead_multiplier": mult_val, "standard_annual_hrs": std_hrs,
-                                "loaded_hourly_cost": loaded_hr,
-                                "custom_data": cf_vals,
-                                "updated_at": datetime.now(timezone.utc).isoformat(),
-                            }).execute()
-
-                            log_audit_event(tenant_id, actor_id, "HR", "UPDATE", sel_u["login_id"], "Updated Employee HR Profile")
-                            st.success("Employee HR profile saved!")
-                            st.rerun()
+        if can_manage_hr:
+            st.info("✏️ To add or edit an employee's account, HR profile, manager or compensation, use **HR → 👥 Team Directory**.")
 
         raw_rows, disp_rows = [], []
         for u in users:

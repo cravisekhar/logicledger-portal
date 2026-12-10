@@ -66,6 +66,18 @@ def render_master_lookup_manager(sb, tenant_id: str, actor_login_id: str, can_ma
             if r4.button(tog_lbl, key=f"ml_tg_{it['lookup_id']}"):
                 sb.table("ll_master_lookups").update({"is_active": not it.get("is_active", True)}).eq("lookup_id", it["lookup_id"]).execute()
                 st.rerun()
+def _overlapping_alloc_pct(allocs: list[dict], emp_id: str, start_s: str, end_s: str, exclude_alloc_id=None) -> float:
+    """Sum of allocation_pct for an employee across allocations overlapping [start_s, end_s]."""
+    return sum(
+        float(x.get("allocation_pct") or 100.0)
+        for x in allocs
+        if x["employee_login_id"] == emp_id
+        and x.get("alloc_id") != exclude_alloc_id
+        and str(x.get("start_date") or "2000-01-01")[:10] <= end_s
+        and str(x.get("end_date") or "2099-12-31")[:10] >= start_s
+    )
+
+
 def render_resource_allocations(actor_login_id: str, tenant_id: str, can_allocate: bool, can_manage_master: bool = False):
     """Enterprise Resource Allocation Manager with Project Views, Bulk Upload, 100% Cap Guard & Visual Scheduler."""
     from datetime import timedelta
@@ -120,21 +132,25 @@ def render_resource_allocations(actor_login_id: str, tenant_id: str, can_allocat
                 if pcode not in proj_code_map or eid not in user_name_map:
                     continue
                 pct = float(r.get("allocation_pct") or 100.0)
+                p_obj = proj_code_map[pcode]
                 sd_s = str(r.get("start_date") or date.today())[:10]
-                cur_tot = sum(float(x.get("allocation_pct") or 100.0) for x in all_allocs if x["employee_login_id"] == eid and str(x.get("end_date") or "2099-12-31")[:10] >= sd_s)
+                ed_s = str(r.get("end_date") or p_obj.get("end_date") or date.today())[:10]
+                if ed_s < sd_s:
+                    continue
+                cur_tot = _overlapping_alloc_pct(all_allocs, eid, sd_s, ed_s)
                 if cfg.get("enforce_100pct_alloc_cap", True) and (cur_tot + pct > 100.0):
                     continue
-                p_obj = proj_code_map[pcode]
-                sb.table("ll_allocations").insert({
+                ins_res = sb.table("ll_allocations").insert({
                     "tenant_id": tenant_id, "project_id": p_obj["project_id"], "employee_login_id": eid,
                     "project_role": str(r.get("project_role") or "Consultant").strip(),
                     "allocation_pct": pct, "weekly_cap_hrs": round(40.0 * pct / 100.0, 1),
                     "is_billable_resource": str(r.get("billability", "Billable")).lower() == "billable",
                     "booking_status": "Confirmed", "bill_rate": float(r.get("bill_rate") or 0.0),
                     "cost_rate": hr_cost_map.get(eid, 0.0),
-                    "start_date": sd_s, "end_date": str(r.get("end_date") or p_obj.get("end_date") or date.today())[:10],
+                    "start_date": sd_s, "end_date": ed_s,
                     "allocated_by": actor_login_id,
                 }).execute()
+                all_allocs.extend(ins_res.data or [{"project_id": p_obj["project_id"], "employee_login_id": eid, "allocation_pct": pct, "start_date": sd_s, "end_date": ed_s}])
                 cnt += 1
             return cnt
 
@@ -150,11 +166,12 @@ def render_resource_allocations(actor_login_id: str, tenant_id: str, can_allocat
             p_opts = {f"{p['project_code']} — {p['project_name']} ({p['client_name']})": p for p in visible_projs}
             sel_p = p_opts[st.selectbox("Target Project *", list(p_opts.keys()), key="new_alloc_proj")]
             a_start_chk = str(max(date.fromisoformat(str(sel_p.get("start_date") or date.today())[:10]), date.today()))
+            a_end_chk = max(str(sel_p.get("end_date") or "2099-12-31")[:10], a_start_chk)
 
             avail_u_opts = {}
             for u in users:
                 eid = u["login_id"]
-                used = sum(float(x.get("allocation_pct") or 100.0) for x in all_allocs if x["employee_login_id"] == eid and str(x.get("end_date") or "2099-12-31")[:10] >= a_start_chk)
+                used = _overlapping_alloc_pct(all_allocs, eid, a_start_chk, a_end_chk)
                 rem = max(0.0, 100.0 - used)
                 if not cfg.get("enforce_100pct_alloc_cap", True) or rem > 0:
                     avail_u_opts[f"{u.get('full_name') or eid} ({eid}) — {rem:.0f}% Available"] = (u, rem)
@@ -192,7 +209,7 @@ def render_resource_allocations(actor_login_id: str, tenant_id: str, can_allocat
 
                     if st.form_submit_button("✅ Allocate Resource", type="primary"):
                         emp_id = sel_u["login_id"]
-                        cur_used = sum(float(x.get("allocation_pct") or 100.0) for x in all_allocs if x["employee_login_id"] == emp_id and str(x.get("end_date") or "2099-12-31")[:10] >= str(a_start))
+                        cur_used = _overlapping_alloc_pct(all_allocs, emp_id, str(a_start), str(a_end))
                         if a_end < a_start:
                             st.error("End Date cannot be earlier than Start Date.")
                         elif cfg.get("enforce_100pct_alloc_cap", True) and (cur_used + float(alloc_pct) > 100.0):
@@ -236,8 +253,10 @@ def render_resource_allocations(actor_login_id: str, tenant_id: str, can_allocat
                     b_save, b_rel = st.columns(2)
                     if b_save.form_submit_button("💾 Update Assignment", type="primary", use_container_width=True):
                         emp_id = sel_ea["employee_login_id"]
-                        other_used = sum(float(x.get("allocation_pct") or 100.0) for x in all_allocs if x["employee_login_id"] == emp_id and x["alloc_id"] != sel_ea["alloc_id"] and str(x.get("end_date") or "2099-12-31")[:10] >= str(u_sd))
-                        if cfg.get("enforce_100pct_alloc_cap", True) and (other_used + float(u_pct) > 100.0):
+                        other_used = _overlapping_alloc_pct(all_allocs, emp_id, str(u_sd), str(u_ed), exclude_alloc_id=sel_ea["alloc_id"])
+                        if u_ed < u_sd:
+                            st.error("End Date cannot be earlier than Start Date.")
+                        elif cfg.get("enforce_100pct_alloc_cap", True) and (other_used + float(u_pct) > 100.0):
                             st.error(f"Total allocation across projects cannot exceed 100% (other projects = {other_used:.0f}%).")
                         else:
                             sb.table("ll_allocations").update({

@@ -12,7 +12,7 @@ from shared.mailer import send_password_reset_otp
 from core.module_registry import MODULE_REGISTRY, get_effective_access
 from modules.admin_rbac import render_admin_rbac
 from modules.project_intake import render_pm_project_request, render_admin_project_approvals
-from modules.resource_tasks import render_team_management, render_tasks_and_allocations
+from modules.resource_tasks import render_tasks_and_allocations
 from modules.timesheets import render_employee_timesheet, render_pm_approvals, render_timesheet_reports
 from modules.dashboards import render_admin_dashboard, render_pm_dashboard, render_client_overview
 from modules.billing_revrec import render_billing_revrec
@@ -25,7 +25,7 @@ from shared.custom_fields import render_custom_field_builder
 from modules.hr_leave import render_hr_module, render_hr_reports_only
 from modules.enterprise_ops_p4 import render_capacity_heatmap, render_subcontractor_ledger, render_audit_log_viewer
 from shared.drilldown_hub import render_active_drilldown, clear_drilldown
-from modules.hr_people_ops import render_attendance_and_shifts, render_appreciation_wall
+from modules.hr_people_ops import render_attendance_and_shifts, render_appreciation_wall, render_team_directory
 from modules.crm_pipeline import render_crm_pipeline
 
 
@@ -481,7 +481,7 @@ with st.sidebar:
         "resources": ["👥 Resource Allocations", "🤝 C2C Subcontractors", "🧑‍💻 Task Master"],
 
         "timesheets": (
-            (["🗓️ My Timesheet"] if user.get("timesheet_enabled", True) else [])
+            (["🗓️ My Timesheet"] if (user.get("timesheet_enabled", True) or user["role"] in ("super_admin", "admin", "pm", "delivery_manager") or perms.get("can_approve_timesheets")) else [])
             + (["✅ Approval Queue"] if perms.get("can_approve_timesheets") else [])
             + (["📥 Import Timesheets", "📧 Compliance & Expenses"] if can_comp else ["💳 Project Expenses"])
         ),
@@ -495,7 +495,7 @@ with st.sidebar:
         "billing": ["⚡ Unbilled WIP", "📄 Invoices & Credit Notes", "📊 RevRec & Deferred", "💳 Expense Claims & Approvals", "🏛️ Tax & Bank Profile", "📈 Revenue Forecast"], 
         "admin": ["🔐 Orgs & Roles", "🛡️ Period Lock & Settings", "🧩 Custom Fields", "📜 Audit Trail"],
         "hr": (
-            (["👥 Team Directory"] if (perms.get("can_manage_users_roles") or user["role"] in ("super_admin", "admin", "hr_manager")) else [])
+            (["👥 Team Directory"] if (perms.get("can_manage_users_roles") or perms.get("can_manage_hr") or user["role"] in ("super_admin", "admin", "hr_manager")) else [])
             + ["🏖️ Leave & Balances", "🕒 Attendance & Shifts", "🪪 HR Directory & Holidays", "🏆 Appreciations"]
         ),
 
@@ -720,7 +720,7 @@ elif selected_module == "billing":
 elif selected_module == "hr":
     can_manage_hr = bool(perms.get("can_manage_hr")) or user["role"] in ("super_admin", "hr_manager")
     if active_sub == "👥 Team Directory":
-        render_team_management()
+        render_team_directory(user, effective_tenant_id, perms)
     elif active_sub == "🕒 Attendance & Shifts":
         render_attendance_and_shifts(user, effective_tenant_id, can_manage_hr)
     elif active_sub == "🏆 Appreciations":

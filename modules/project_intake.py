@@ -174,7 +174,9 @@ def render_pm_project_request(pm_login_id: str):
 
                     l3, i3, l4, i4 = form_row_2col()
                     field_label(l3, "Delivery Manager")
-                    d_dm = dm_map[i3.selectbox("DM", list(dm_map.keys()), label_visibility="collapsed")]
+                    dm_keys = list(dm_map.keys())
+                    dm_default = next((i for i, k in enumerate(dm_keys) if dm_map[k] == dp.get("delivery_manager_id")), 0)
+                    d_dm = dm_map[i3.selectbox("DM", dm_keys, index=dm_default, label_visibility="collapsed")]
                     field_label(l4, "Delivery Notes")
                     d_notes = i4.text_input("Notes", value=str(dp.get("pm_notes") or ""), label_visibility="collapsed")
 

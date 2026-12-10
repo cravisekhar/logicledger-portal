@@ -57,13 +57,17 @@ PERMISSION_REGISTRY = {
 }
 
 
+DEFAULT_EMPLOYEE_MODULES = ["home", "timesheets"]
+
+
 def get_effective_access(user: dict, tenant: dict | None, role_record: dict | None) -> tuple[list[str], dict]:
     """Returns (allowed_module_keys, permissions_dict) for the logged-in user."""
     if user.get("role") == "super_admin":
         return list(MODULE_REGISTRY.keys()), {k: True for k in PERMISSION_REGISTRY}
 
-    subscribed = set((tenant or {}).get("subscribed_modules") or ["home", "timesheets"])
-    role_modules = (role_record or {}).get("allowed_modules") or ["home", "timesheets"]
+    subscribed = set((tenant or {}).get("subscribed_modules") or DEFAULT_EMPLOYEE_MODULES)
+    # Users without an explicit group grant only see Home + Timesheets (HR etc. must be granted by an Admin)
+    role_modules = (role_record or {}).get("allowed_modules") or DEFAULT_EMPLOYEE_MODULES
     perms = dict((role_record or {}).get("permissions") or {})
 
     # Enforce Super Admin toggle on whether Tenant Admin can access Role Builder

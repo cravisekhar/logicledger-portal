@@ -33,41 +33,107 @@ def _effective_window(proj: dict, alloc: dict | None) -> tuple[date, date]:
     return max(p_start, a_start), min(p_end, a_end)
 
 
+def _timesheet_employee_scope(sb, viewer_id: str, tenant_id: str) -> tuple[dict, bool]:
+    """Returns ({label: login_id} of employees the viewer may open, viewer_can_review_others)."""
+    auth = st.session_state.get("auth_user") or {}
+    perms = st.session_state.get("active_permissions") or {}
+    role = str(auth.get("role", "")).lower()
+    is_admin = role in ("super_admin", "admin")
+    is_manager = role in ("pm", "delivery_manager") or bool(perms.get("can_approve_timesheets"))
+
+    users = [
+        u for u in (sb.table("ll_users").select("*").eq("is_active", True).execute().data or [])
+        if (u.get("tenant_id") or "TENANT-DEFAULT") == tenant_id
+        and u.get("role") not in ("client", "super_admin")
+        and u.get("timesheet_enabled", True)
+    ]
+    if is_admin:
+        scoped = users
+    elif is_manager:
+        my_pids = {
+            p["project_id"] for p in (sb.table("ll_projects").select("project_id, pm_login_id, delivery_manager_id").eq("tenant_id", tenant_id).execute().data or [])
+            if viewer_id in (p.get("pm_login_id"), p.get("delivery_manager_id"))
+        }
+        team_ids = {
+            a["employee_login_id"] for a in (sb.table("ll_allocations").select("employee_login_id, project_id").execute().data or [])
+            if a["project_id"] in my_pids
+        }
+        scoped = [u for u in users if u["login_id"] in team_ids]
+    else:
+        scoped = []
+
+    opts = {}
+    if auth.get("timesheet_enabled", True):
+        opts[f"{auth.get('display_name') or auth.get('full_name') or viewer_id} ({viewer_id}) — Me"] = viewer_id
+    for u in sorted(scoped, key=lambda x: str(x.get("full_name") or x["login_id"]).lower()):
+        if u["login_id"] != viewer_id:
+            opts[f"{u.get('full_name') or u['login_id']} ({u['login_id']})"] = u["login_id"]
+    return opts, (is_admin or is_manager)
+
+
+def _shift_ts_week(days: int):
+    st.session_state.ts_jump_date = st.session_state.ts_jump_date + timedelta(days=days)
+
+
+def _reset_ts_week():
+    st.session_state.ts_jump_date = date.today()
+
+
 def render_employee_timesheet(employee_login_id: str, employee_name: str):
     sb = get_supabase()
+    viewer_id = employee_login_id
+    tenant_id = st.session_state.get("active_tenant_id") or "TENANT-DEFAULT"
+
+    emp_opts, can_review_others = _timesheet_employee_scope(sb, viewer_id, tenant_id)
+    if not emp_opts:
+        st.info("Timesheets are not enabled for your account and no team members are available to review.")
+        return
+    if len(emp_opts) > 1:
+        emp_labels = list(emp_opts.keys())
+        def_idx = next((i for i, k in enumerate(emp_labels) if emp_opts[k] == viewer_id), 0)
+        sel_label = st.selectbox("👤 Select Employee", emp_labels, index=def_idx, key="ts_emp_switcher")
+    else:
+        sel_label = next(iter(emp_opts))
+    employee_login_id = emp_opts[sel_label]
+    if employee_login_id != viewer_id:
+        employee_name = sel_label.rsplit(" (", 1)[0]
+    is_proxy = employee_login_id != viewer_id
+
     ensure_global_allocation(employee_login_id)
     st.subheader(f"Weekly Timesheet — {employee_name}")
 
-    if "ts_selected_date" not in st.session_state:
-        st.session_state.ts_selected_date = date.today()
+    if "ts_jump_date" not in st.session_state:
+        st.session_state.ts_jump_date = date.today()
 
     nav1, nav2, nav3, nav4 = st.columns([1, 1, 1, 2.2])
-    if nav1.button("⬅️ Previous Week", use_container_width=True):
-        st.session_state.ts_selected_date -= timedelta(days=7)
-        st.rerun()
-    if nav2.button("Current Week", use_container_width=True):
-        st.session_state.ts_selected_date = date.today()
-        st.rerun()
-    if nav3.button("Next Week ➡️", use_container_width=True):
-        st.session_state.ts_selected_date += timedelta(days=7)
-        st.rerun()
-    picked_date = nav4.date_input("Jump to Date", value=st.session_state.ts_selected_date, label_visibility="collapsed")
-    st.session_state.ts_selected_date = picked_date
+    nav1.button("⬅️ Previous Week", use_container_width=True, on_click=_shift_ts_week, args=(-7,))
+    nav2.button("Current Week", use_container_width=True, on_click=_reset_ts_week)
+    nav3.button("Next Week ➡️", use_container_width=True, on_click=_shift_ts_week, args=(7,))
+    picked_date = nav4.date_input("Jump to Date", key="ts_jump_date", label_visibility="collapsed")
 
     week_start = get_monday(picked_date)
     week_end = week_start + timedelta(days=6)
     st.info(f"Active Week: **{week_start.strftime('%d %b %Y')} (Mon)** to **{week_end.strftime('%d %b %Y')} (Sun)**")
-    tenant_id = st.session_state.get("active_tenant_id") or "TENANT-DEFAULT"
     is_locked, lock_label = is_date_in_locked_period(sb, tenant_id, week_start)
-    if is_locked:
-        st.error(f"🔒 **Accounting Period Locked ({lock_label}):** Timesheet additions, edits, and submissions are disabled for this closed month. Contact your Admin for an audit unlock.")
-        return
-
 
     wk_res = sb.table("ll_timesheets").select("*").eq("employee_login_id", employee_login_id).eq("week_start_date", str(week_start)).execute().data
-    wk = wk_res[0] if wk_res else sb.table("ll_timesheets").insert({
-        "tenant_id": tenant_id, "employee_login_id": employee_login_id, "week_start_date": str(week_start), "status": "Draft"
-    }).execute().data[0]
+    if wk_res:
+        wk = wk_res[0]
+    elif is_locked:
+        st.warning(f"🔒 **Locked / Approved — Read-Only View** · Accounting period {lock_label} is closed.")
+        st.info("No timesheet was recorded for this week.")
+        return
+    else:
+        wk = sb.table("ll_timesheets").insert({
+            "tenant_id": tenant_id, "employee_login_id": employee_login_id, "week_start_date": str(week_start), "status": "Draft"
+        }).execute().data[0]
+
+    line_statuses = {r.get("line_status") for r in (sb.table("ll_timesheet_entries").select("line_status").eq("week_id", wk["week_id"]).execute().data or [])}
+    week_approved = wk.get("status") == "Approved" and bool(wk.get("reviewed_by")) and not (line_statuses & {"Draft", "Rejected", None})
+    read_only = is_locked or week_approved
+    if read_only:
+        reason = f"Accounting period {lock_label} is closed" if is_locked else "This week has been approved"
+        st.warning(f"🔒 **Locked / Approved — Read-Only View** · {reason}. Hours are shown for reference only.")
 
     allocs = sb.table("ll_allocations").select("*, ll_projects(*)").eq("employee_login_id", employee_login_id).execute().data or []
     alloc_by_pid = {a["project_id"]: a for a in allocs}
@@ -76,42 +142,40 @@ def render_employee_timesheet(employee_login_id: str, employee_name: str):
         p = a.get("ll_projects")
         if not p or p.get("status") != "Active":
             continue
+        if not p.get("is_global") and (p.get("tenant_id") or "TENANT-DEFAULT") != tenant_id:
+            continue
         w_start, w_end = _effective_window(p, a)
         if w_end >= week_start and w_start <= week_end:
             valid_projects.append(p)
 
-    if not valid_projects:
-        st.warning("No active projects fall within this week's date range.")
-        return
-
-    proj_map = {f"{p['project_code']} — {p['project_name']}": p for p in valid_projects}
-    all_tasks = sb.table("ll_tasks").select("*").eq("is_active", True).execute().data or []
-
-    with st.expander("➕ Add Project / Task Row to This Week", expanded=True):
-        r1, r2, r3 = st.columns([2, 2, 1])
-        sel_p_label = r1.selectbox("Project *", list(proj_map.keys()), key=f"ts_p_{week_start}")
-        sel_p = proj_map[sel_p_label]
-        if sel_p.get("is_global"):
-            matching_tasks = [t for t in all_tasks if t["project_id"] == sel_p["project_id"]]
+    if not read_only:
+        if not valid_projects:
+            st.warning("No allocated active projects fall within this week's date range.")
         else:
-            matching_tasks = [t for t in all_tasks if t["project_id"] is None or t["project_id"] == sel_p["project_id"]]
-        task_map = {f"{t['task_name']} ({'Billable' if t['is_billable'] else 'Non-Billable'})": t for t in matching_tasks}
-        sel_t_label = r2.selectbox("Task *", list(task_map.keys()) if task_map else ["No Tasks Configured"], key=f"ts_t_{week_start}_{sel_p['project_id']}")
-        r3.markdown("<div style='height: 28px;'></div>", unsafe_allow_html=True)
-        if r3.button("Add Row", type="secondary", use_container_width=True) and task_map:
-            sel_t = task_map[sel_t_label]
-            sb.table("ll_timesheet_entries").insert({
-                "week_id": wk["week_id"], "project_id": sel_p["project_id"], "task_id": sel_t["task_id"],
-                "mon_hrs": 0, "tue_hrs": 0, "wed_hrs": 0, "thu_hrs": 0, "fri_hrs": 0, "sat_hrs": 0, "sun_hrs": 0,
-                "work_notes": "", "line_status": "Draft"
-            }).execute()
-            st.rerun()
+            proj_map = {f"{p['project_code']} — {p['project_name']}": p for p in valid_projects}
+            all_tasks = sb.table("ll_tasks").select("*").eq("is_active", True).execute().data or []
+            with st.expander("➕ Add Project / Task Row to This Week", expanded=True):
+                r1, r2, r3 = st.columns([2, 2, 1])
+                sel_p_label = r1.selectbox("Project *", list(proj_map.keys()), key=f"ts_p_{employee_login_id}_{week_start}")
+                sel_p = proj_map[sel_p_label]
+                matching_tasks = [t for t in all_tasks if t["project_id"] == sel_p["project_id"]]
+                task_map = {f"{t['task_name']} ({'Billable' if t['is_billable'] else 'Non-Billable'})": t for t in matching_tasks}
+                sel_t_label = r2.selectbox("Task *", list(task_map.keys()) if task_map else ["No Tasks Configured"], key=f"ts_t_{employee_login_id}_{week_start}_{sel_p['project_id']}")
+                r3.markdown("<div style='height: 28px;'></div>", unsafe_allow_html=True)
+                if r3.button("Add Row", type="secondary", use_container_width=True) and task_map:
+                    sel_t = task_map[sel_t_label]
+                    sb.table("ll_timesheet_entries").insert({
+                        "week_id": wk["week_id"], "project_id": sel_p["project_id"], "task_id": sel_t["task_id"],
+                        "mon_hrs": 0, "tue_hrs": 0, "wed_hrs": 0, "thu_hrs": 0, "fri_hrs": 0, "sat_hrs": 0, "sun_hrs": 0,
+                        "work_notes": "", "line_status": "Draft"
+                    }).execute()
+                    st.rerun()
     entries = sb.table("ll_timesheet_entries").select(
         "*, ll_projects(project_code, project_name, start_date, end_date, is_global), ll_tasks(task_name, is_billable)"
     ).eq("week_id", wk["week_id"]).order("entry_id").execute().data or []
 
     if not entries:
-        st.info("No rows added for this week yet. Use 'Add Project / Task Row' above to start logging hours.")
+        st.info("No hours were logged for this week." if read_only else "No rows added for this week yet. Use 'Add Project / Task Row' above to start logging hours.")
         return
 
     day_dates = [week_start + timedelta(days=i) for i in range(7)]
@@ -174,13 +238,41 @@ def render_employee_timesheet(employee_login_id: str, employee_name: str):
     edited_df = st.data_editor(
         df_grid,
         column_config=col_cfg,
-        disabled=["Project", "Task", "Status", "Valid Dates", "Total"],
+        disabled=True if read_only else ["Project", "Task", "Status", "Valid Dates", "Total"],
         use_container_width=True,
         hide_index=True,
         key=f"editor_{wk['week_id']}"
     )
 
-    has_editable = any(m["line_status"] in ("Draft", "Rejected") for m in row_meta)
+    if is_proxy and can_review_others and not is_locked and sub_cnt > 0:
+        with st.form(f"ts_proxy_review_{wk['week_id']}"):
+            st.markdown(f"##### ✅ Review Submitted Rows for {employee_name}")
+            rv_remarks = st.text_input("Reviewer Remarks (Required if rejecting)", key=f"ts_rv_rem_{wk['week_id']}")
+            rc1, rc2 = st.columns(2)
+            rv_app = rc1.form_submit_button("✅ Approve Submitted Rows", type="primary", use_container_width=True)
+            rv_rej = rc2.form_submit_button("❌ Reject & Return to Employee", use_container_width=True)
+            if rv_app or rv_rej:
+                if rv_rej and not rv_remarks.strip():
+                    st.error("Please enter remarks explaining why these rows are being returned.")
+                else:
+                    new_line_status = "Approved" if rv_app else "Rejected"
+                    for m in row_meta:
+                        if m["line_status"] == "Submitted":
+                            sb.table("ll_timesheet_entries").update({
+                                "line_status": new_line_status,
+                                "line_pm_remarks": rv_remarks.strip() or ("Approved" if rv_app else ""),
+                            }).eq("entry_id", int(m["entry_id"])).execute()
+                    rem_rows = sb.table("ll_timesheet_entries").select("line_status").eq("week_id", wk["week_id"]).execute().data or []
+                    statuses = {r.get("line_status") for r in rem_rows}
+                    wk_status = "Rejected" if "Rejected" in statuses else ("Submitted" if "Submitted" in statuses else ("Draft" if "Draft" in statuses else "Approved"))
+                    sb.table("ll_timesheets").update({
+                        "status": wk_status, "pm_remarks": rv_remarks.strip() or "Approved",
+                        "reviewed_by": viewer_id, "reviewed_at": datetime.now(timezone.utc).isoformat(),
+                    }).eq("week_id", wk["week_id"]).execute()
+                    st.success(f"{new_line_status} submitted rows for {employee_name}!")
+                    st.rerun()
+
+    has_editable = not read_only and any(m["line_status"] in ("Draft", "Rejected") for m in row_meta)
     if has_editable:
         b1, b2, _ = st.columns([1, 1.3, 2])
         save_btn = b1.button("💾 Save Draft", use_container_width=True)

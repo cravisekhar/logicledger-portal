@@ -24,7 +24,9 @@ def get_org_settings(sb, tenant_id: str) -> dict:
         "pipeline_realization_pct": 80,
         "enable_pipeline_kanban": True,
         "enable_bulk_role_grid": True,
-
+        "enable_bulk_alloc_upload": True,
+        "enforce_100pct_alloc_cap": True,
+        "enable_visual_scheduler": True,
     }
     if not tenant_id:
         return defaults
@@ -470,9 +472,15 @@ def _render_org_settings_tab(sb, tenant_id: str, current_user: dict):
         en_kanban = chk_k1.checkbox("Enable Visual Kanban Board in Pipeline CRM", value=bool(cfg.get("enable_pipeline_kanban", True)))
         en_bulk_roles = chk_k2.checkbox("Enable Bulk Multi-Role Grid in Pipeline Deals", value=bool(cfg.get("enable_bulk_role_grid", True)))
 
+        st.markdown("#### 4. Resource Allocation Controls")
+        ra1, ra2, ra3 = st.columns(3)
+        en_bulk_alloc = ra1.checkbox("Enable Excel/CSV Bulk Allocation Upload", value=bool(cfg.get("enable_bulk_alloc_upload", True)))
+        en_alloc_cap = ra2.checkbox("Enforce 100% Allocation Cap per Employee", value=bool(cfg.get("enforce_100pct_alloc_cap", True)))
+        en_vis_sched = ra3.checkbox("Enable Visual 8-Week Resource Scheduler", value=bool(cfg.get("enable_visual_scheduler", True)))
+
         allow_org_unlock = bool(cfg["allow_org_admin_audit_unlock"])
         if role == "super_admin":
-            st.markdown("#### 3. Super Admin Platform Controls")
+            st.markdown("#### 5. Super Admin Platform Controls")
             allow_org_unlock = st.checkbox(
                 "Allow Tenant Org Admin to Perform Audit Unlocks on Locked Periods",
                 value=allow_org_unlock,
@@ -493,12 +501,20 @@ def _render_org_settings_tab(sb, tenant_id: str, current_user: dict):
                 "pipeline_realization_pct": int(f_pipe_real),
                 "enable_pipeline_kanban": en_kanban,
                 "enable_bulk_role_grid": en_bulk_roles,
-                "updated_by": actor,
-
+                "enable_bulk_alloc_upload": en_bulk_alloc,
+                "enforce_100pct_alloc_cap": en_alloc_cap,
+                "enable_visual_scheduler": en_vis_sched,
                 "updated_by": actor,
                 "updated_at": datetime.utcnow().isoformat(),
             }
-            sb.table("ll_org_settings").upsert(payload).execute()
+            try:
+                sb.table("ll_org_settings").upsert(payload).execute()
+            except Exception:
+                for k in ("enable_bulk_alloc_upload", "enforce_100pct_alloc_cap", "enable_visual_scheduler"):
+                    payload.pop(k, None)
+                sb.table("ll_org_settings").upsert(payload).execute()
+                st.warning("Saved, but Resource Allocation toggles need new boolean columns on ll_org_settings "
+                           "(enable_bulk_alloc_upload, enforce_100pct_alloc_cap, enable_visual_scheduler). Defaults (ON) apply until added.")
             st.success("Organization settings updated.")
             st.rerun()
 
