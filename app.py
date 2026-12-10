@@ -31,6 +31,9 @@ from modules.crm_pipeline import render_crm_pipeline
 
 
 st.set_page_config(
+    from shared.ui_theme import apply_worklenz_theme
+    apply_worklenz_theme()
+
     page_title="LogicLedger Systems | Enterprise RevOps & PSA Portal",
     page_icon="📊",
     layout="wide",
