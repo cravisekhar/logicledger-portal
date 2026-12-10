@@ -15,7 +15,8 @@ def render_pm_project_request(pm_login_id: str):
     st.subheader("Raise New Project Request (Maker)")
     st.caption("Submit project details individually or bulk-import via Excel template.")
 
-    my_projs = sb.table("ll_projects").select("*").eq("pm_login_id", pm_login_id).order("created_at", desc=True).execute().data or []
+    all_projs = sb.table("ll_projects").select("*").eq("tenant_id", tenant_id).order("created_at", desc=True).execute().data or []
+    my_projs = [p for p in all_projs if pm_login_id in (p.get("pm_login_id"), p.get("delivery_manager_id"))]
     df_my = pd.DataFrame(my_projs) if my_projs else pd.DataFrame()
 
     def import_pm_projects(df_in: pd.DataFrame) -> int:
@@ -65,6 +66,10 @@ def render_pm_project_request(pm_login_id: str):
                     st.rerun()
                 except Exception as e:
                     st.error(f"AI extraction failed: {e}")
+    t_users = sb.table("ll_users").select("login_id, full_name, role").eq("tenant_id", tenant_id).eq("is_active", True).execute().data or []
+    pm_map = {f"{u.get('full_name') or u['login_id']} ({u['login_id']})": u["login_id"] for u in t_users if str(u.get("role", "")).lower() in ("pm", "admin", "super_admin")} or {pm_login_id: pm_login_id}
+    dm_map = {f"{u.get('full_name') or u['login_id']} ({u['login_id']})": u["login_id"] for u in t_users if str(u.get("role", "")).lower() in ("delivery_manager", "pm", "admin", "super_admin")} or {pm_login_id: pm_login_id}
+
     with st.form("pm_project_request_form", clear_on_submit=True):
         l1, i1, l2, i2 = form_row_2col()
         field_label(l1, "Client Name *")
@@ -109,9 +114,16 @@ def render_pm_project_request(pm_login_id: str):
         field_label(l10, "Signed SOW *")
         contract_file = i10.file_uploader("Signed SOW", type=["pdf", "docx"], label_visibility="collapsed")
 
-        l11, i11, _, _ = form_row_2col()
-        field_label(l11, "Scope & Notes")
-        pm_notes = i11.text_area("Scope & Notes", value=ai_prefill.get("pm_notes", ""), placeholder="Key milestones, exclusions, billing terms...", label_visibility="collapsed")
+        l11, i11, l12, i12 = form_row_2col()
+        field_label(l11, "Project Manager *")
+        sel_pm = pm_map[i11.selectbox("Project Manager", list(pm_map.keys()), label_visibility="collapsed")]
+        field_label(l12, "Delivery Manager *")
+        sel_dm = dm_map[i12.selectbox("Delivery Manager", list(dm_map.keys()), label_visibility="collapsed")]
+
+        l13, i13, _, _ = form_row_2col()
+        field_label(l13, "Scope & Notes")
+        pm_notes = i13.text_area("Scope & Notes", value=ai_prefill.get("pm_notes", ""), placeholder="Key milestones, exclusions, billing terms...", label_visibility="collapsed")
+
 
         cf_vals, missing_cf = render_custom_field_inputs(sb, tenant_id, "projects", {}, key_prefix="proj_cf")
 
@@ -133,6 +145,7 @@ def render_pm_project_request(pm_login_id: str):
                         "contract_value": contract_value, "currency": currency, "cap_hours": cap_hours,
                         "contract_file_path": stored_path, "pm_notes": pm_notes.strip(),
                         "status": "Pending Approval", "custom_data": cf_vals,
+                        "pm_login_id": sel_pm, "delivery_manager_id": sel_dm
                     }).execute()
                     log_audit_event(tenant_id, pm_login_id, "Projects", "CREATE", clean_code, f"Submitted project '{project_name.strip()}'")
                     st.success(f"Project '{project_name}' ({clean_code}) submitted! Awaiting Admin verification.")
@@ -140,6 +153,43 @@ def render_pm_project_request(pm_login_id: str):
                     st.rerun()
                 except Exception as e:
                     st.error(f"Could not submit project request: {e}")
+
+    deliv_projs = [p for p in all_projs if p.get("status") == "Delivery Review" and (p.get("pm_login_id") == pm_login_id or p.get("delivery_manager_id") == pm_login_id)]
+    if deliv_projs:
+        st.markdown("---")
+        st.markdown("### 📦 Won Pipeline Deals — Delivery Review & Date Confirmation")
+        st.caption("Verify final project Start/End dates and scope before forwarding to Finance/Admin for Commercial Approval.")
+        for dp in deliv_projs:
+            with st.expander(f"🎯 {dp['project_code']} — {dp['client_name']} | {dp['project_name']} (Delivery Review)", expanded=True):
+                if dp.get("admin_remarks"):
+                    st.warning(f"**Returned by Finance/Admin:** {dp['admin_remarks']}")
+                with st.form(f"deliv_rev_{dp['project_id']}"):
+                    l1, i1, l2, i2 = form_row_2col()
+                    field_label(l1, "Confirmed Start Date *")
+                    d_sd = i1.date_input("Start Date", value=date.fromisoformat(str(dp.get("start_date") or date.today())[:10]), label_visibility="collapsed")
+                    field_label(l2, "Confirmed End Date *")
+                    d_ed = i2.date_input("End Date", value=date.fromisoformat(str(dp.get("end_date") or date.today())[:10]), label_visibility="collapsed")
+
+                    l3, i3, l4, i4 = form_row_2col()
+                    field_label(l3, "Delivery Manager")
+                    d_dm = dm_map[i3.selectbox("DM", list(dm_map.keys()), label_visibility="collapsed")]
+                    field_label(l4, "Delivery Notes")
+                    d_notes = i4.text_input("Notes", value=str(dp.get("pm_notes") or ""), label_visibility="collapsed")
+
+                    b1, b2 = st.columns(2)
+                    keep_draft = b1.form_submit_button("💾 Save as Delivery Draft", use_container_width=True)
+                    send_fin = b2.form_submit_button("🚀 Forward to Finance/Admin Approval", type="primary", use_container_width=True)
+                    if keep_draft or send_fin:
+                        if d_ed < d_sd:
+                            st.error("End Date cannot be earlier than Start Date.")
+                        else:
+                            new_st = "Pending Approval" if send_fin else "Delivery Review"
+                            sb.table("ll_projects").update({
+                                "start_date": str(d_sd), "end_date": str(d_ed),
+                                "delivery_manager_id": d_dm, "pm_notes": d_notes.strip(), "status": new_st,
+                            }).eq("project_id", dp["project_id"]).execute()
+                            st.success("Forwarded to Finance/Admin!" if send_fin else "Saved in Delivery Review.")
+                            st.rerun()
 
     rejected_projs = [p for p in my_projs if p.get("status") == "Rejected"]
     if rejected_projs:
@@ -310,8 +360,9 @@ def render_admin_project_approvals(admin_login_id: str):
                             st.error("Please enter a reason in 'Admin Verification Notes'.")
                         else:
                             sb.table("ll_projects").update({
-                                "admin_remarks": admin_remarks.strip(), "status": "Rejected",
+                                "admin_remarks": admin_remarks.strip(), "status": "Delivery Review",
                             }).eq("project_id", proj["project_id"]).execute()
+
                             st.warning(f"Returned {proj['project_code']} to PM.")
                             st.rerun()
     st.markdown("---")
