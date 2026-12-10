@@ -493,7 +493,7 @@ def _render_org_settings_tab(sb, tenant_id: str, current_user: dict):
             st.success("Organization settings updated.")
             st.rerun()
 
-    if role in ("super_admin", "admin"):
+    if str(role).lower().replace(" ", "_") in ("super_admin", "admin"):
         st.divider()
         st.markdown("#### 🧪 Enterprise UAT Data Generator")
         st.caption(f"Target Org ID: `{tenant_id}` — Seeds 25 staff, 6 projects, 50 allocations, 8 weeks of timesheets, invoices, leaves & 6 pipeline deals.")
@@ -503,6 +503,7 @@ def _render_org_settings_tab(sb, tenant_id: str, current_user: dict):
                     from shared.uat_seeder import run_enterprise_uat_seed
                     stats = run_enterprise_uat_seed(tenant_id, actor)
                 st.cache_data.clear()
+                st.toast(f"Seeded {stats['projects']} projects & {stats['employees']} staff into {tenant_id}!", icon="🚀")
                 st.success(
                     f"Seeded **{stats['employees']} staff**, **{stats['projects']} projects**, "
                     f"**{stats['allocations']} allocations**, **{stats['timesheet_weeks']} timesheet weeks**, "
@@ -510,6 +511,7 @@ def _render_org_settings_tab(sb, tenant_id: str, current_user: dict):
                 )
             except Exception as e:
                 st.error(f"UAT Seeder failed: {getattr(e, 'message', str(e))}")
+
 
 
 
