@@ -22,6 +22,9 @@ def get_org_settings(sb, tenant_id: str) -> dict:
         "forecast_min_probability": 75,
         "running_realization_pct": 95,
         "pipeline_realization_pct": 80,
+        "enable_pipeline_kanban": True,
+        "enable_bulk_role_grid": True,
+
     }
     if not tenant_id:
         return defaults
@@ -463,6 +466,9 @@ def _render_org_settings_tab(sb, tenant_id: str, current_user: dict):
             value=int(cfg.get("pipeline_realization_pct", 80)),
             help="Accounts for ramp-up, leaves & holidays on included pipeline deals.",
         )
+        chk_k1, chk_k2 = st.columns(2)
+        en_kanban = chk_k1.checkbox("Enable Visual Kanban Board in Pipeline CRM", value=bool(cfg.get("enable_pipeline_kanban", True)))
+        en_bulk_roles = chk_k2.checkbox("Enable Bulk Multi-Role Grid in Pipeline Deals", value=bool(cfg.get("enable_bulk_role_grid", True)))
 
         allow_org_unlock = bool(cfg["allow_org_admin_audit_unlock"])
         if role == "super_admin":
@@ -485,6 +491,9 @@ def _render_org_settings_tab(sb, tenant_id: str, current_user: dict):
                 "forecast_min_probability": int(f_cutoff),
                 "running_realization_pct": int(f_run_real),
                 "pipeline_realization_pct": int(f_pipe_real),
+                "enable_pipeline_kanban": en_kanban,
+                "enable_bulk_role_grid": en_bulk_roles,
+                "updated_by": actor,
 
                 "updated_by": actor,
                 "updated_at": datetime.utcnow().isoformat(),
