@@ -31,14 +31,14 @@ from modules.crm_pipeline import render_crm_pipeline
 
 
 st.set_page_config(
-    from shared.ui_theme import apply_worklenz_theme
-    apply_worklenz_theme()
-
     page_title="LogicLedger Systems | Enterprise RevOps & PSA Portal",
     page_icon="📊",
     layout="wide",
     initial_sidebar_state="expanded"
 )
+
+from shared.ui_theme import apply_worklenz_theme
+apply_worklenz_theme()
 
 raw_sheet = str(st.secrets["SHEET_ID"]).strip().replace('"', '').replace("'", "")
 SHEET_ID = raw_sheet.split("/d/")[1].split("/")[0] if "/d/" in raw_sheet else raw_sheet
