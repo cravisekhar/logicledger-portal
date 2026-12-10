@@ -45,28 +45,16 @@ def _convert_deal_to_sow(sb, deal: dict, actor_id: str, tenant_id: str):
         "project_code": proj_code,
         "client_name": deal["prospect_name"],
         "project_name": deal["deal_title"],
-        "billing_type": deal.get("billing_model") or "T&M",
+        "billing_model": deal.get("billing_model") or "T&M",
         "contract_value": float(deal.get("estimated_value") or 0),
+        "client_po_value": float(deal.get("estimated_value") or 0),
         "currency": deal.get("currency") or "INR",
         "start_date": deal.get("expected_start_date") or str(datetime.date.today()),
+        "pm_login_id": actor_id,
         "status": "Pending Approval",
-        "created_by": actor_id,
     }
-    try:
-        ins = sb.table("ll_projects").insert(payload).execute()
-        new_pid = ins.data[0]["id"] if ins.data else proj_code
-    except Exception:
-        fallback = {
-            "tenant_id": tenant_id,
-            "project_id": proj_code,
-            "client_name": deal["prospect_name"],
-            "project_name": deal["deal_title"],
-            "billing_model": deal.get("billing_model") or "T&M",
-            "po_amount": float(deal.get("estimated_value") or 0),
-            "status": "Pending Approval",
-        }
-        ins = sb.table("ll_projects").insert(fallback).execute()
-        new_pid = ins.data[0].get("project_id", proj_code) if ins.data else proj_code
+    ins = sb.table("ll_projects").insert(payload).execute()
+    new_pid = ins.data[0].get("project_code", proj_code) if ins.data else proj_code
 
     sb.table("ll_opportunities").update({
         "stage": "Closed Won",
