@@ -499,18 +499,19 @@ def _render_org_settings_tab(sb, tenant_id: str, current_user: dict):
         st.caption(f"Target Org ID: `{tenant_id}` — Seeds 25 staff, 6 projects, 50 allocations, 8 weeks of timesheets, invoices, leaves & 6 pipeline deals.")
         if st.button("🚀 Seed Full UAT Dataset Now", key="btn_run_uat_seed", type="primary"):
             try:
-                with st.spinner(f"Seeding full enterprise UAT dataset into `{tenant_id}`..."):
-                    from shared.uat_seeder import run_enterprise_uat_seed
-                    stats = run_enterprise_uat_seed(tenant_id, actor)
+                from shared.uat_seeder import run_enterprise_uat_seed
+                stats = run_enterprise_uat_seed(tenant_id, actor)
                 st.cache_data.clear()
-                st.toast(f"Seeded {stats['projects']} projects & {stats['employees']} staff into {tenant_id}!", icon="🚀")
-                st.success(
-                    f"Seeded **{stats['employees']} staff**, **{stats['projects']} projects**, "
-                    f"**{stats['allocations']} allocations**, **{stats['timesheet_weeks']} timesheet weeks**, "
-                    f"and **{stats['pipeline_deals']} pipeline deals** into `{tenant_id}`!"
+                st.session_state["uat_seed_banner"] = (
+                    "success",
+                    f"Seeded {stats['employees']} staff, {stats['projects']} projects, "
+                    f"{stats['allocations']} allocations, {stats['timesheet_weeks']} timesheet weeks, "
+                    f"and {stats['pipeline_deals']} pipeline deals into {tenant_id}!"
                 )
             except Exception as e:
-                st.error(f"UAT Seeder failed: {getattr(e, 'message', str(e))}")
+                st.session_state["uat_seed_banner"] = ("error", f"UAT Seeder failed: {getattr(e, 'message', str(e))}")
+            st.rerun()
+
 
 
 
@@ -520,6 +521,13 @@ def render_governance_ops(current_user: dict, tenant_id: str, company_name: str 
     """Main entry point for Phase 3 Governance & Ops module."""
     sb = get_supabase_client()
     role = current_user.get("role", "")
+    if "uat_seed_banner" in st.session_state:
+        kind, msg = st.session_state.pop("uat_seed_banner")
+        if kind == "success":
+            st.success(msg)
+        else:
+            st.error(msg)
+
     if role in ("super_admin", "admin", "pm"):
         t1, t2, t3, t4 = st.tabs(
             ["Timesheet Compliance", "Period Lock & Audit", "Project Expenses", "Organization Settings"]
