@@ -496,7 +496,7 @@ with st.sidebar:
                 + (["🏖️ HR & Leave Reports"] if can_hr_rep else [])
             )
         ),
-        "billing": ["⚡ Unbilled WIP", "📄 Invoices & Credit Notes", "📊 RevRec & Deferred", "💳 Expense Claims & Approvals", "🏛️ Tax & Bank Profile", "📈 Revenue Forecast"], 
+                "billing": ["⚡ Unbilled WIP", "📄 Invoices & Credit Notes", "📊 RevRec & Deferred", "🏛️ Tax & Bank Profile", "📈 Revenue Forecast"], 
         "admin": ["🔐 Orgs & Roles", "🛡️ Period Lock & Settings", "📜 Audit Trail"],
         "platform_studio": ["🧱 Form Builder"],
         "hr": (
