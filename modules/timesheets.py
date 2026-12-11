@@ -330,25 +330,30 @@ def render_employee_timesheet(employee_login_id: str, employee_name: str):
                 st.rerun()
 def render_pm_approvals(reviewer_login_id: str, user_role: str):
     sb = get_supabase()
+    tenant_id = st.session_state.get("active_tenant_id") or "TENANT-DEFAULT"
     st.subheader("Weekly Timesheet Approval Queue")
 
-    # Item 7: Fetch only submitted entries with > 0 hours scoped to this PM's projects (or all for Admin)
     entries = sb.table("ll_timesheet_entries").select(
-        "*, ll_timesheets(*), ll_projects(project_id, project_code, project_name, pm_login_id, is_global), ll_tasks(task_name, is_billable)"
+        "*, ll_timesheets(*), ll_projects(project_id, project_code, project_name, pm_login_id, is_global, tenant_id), ll_tasks(task_name, is_billable)"
     ).eq("line_status", "Submitted").execute().data or []
 
-    users_map = {u["login_id"]: u["full_name"] for u in (sb.table("ll_users").select("login_id, full_name").execute().data or [])}
+    users_map = {u["login_id"]: u["full_name"] for u in (sb.table("ll_users").select("login_id, full_name").eq("tenant_id", tenant_id).execute().data or [])}
 
     grouped = {}
     for e in entries:
         p = e.get("ll_projects") or {}
         wk = e.get("ll_timesheets") or {}
+        if (wk.get("tenant_id") or p.get("tenant_id") or "TENANT-DEFAULT") != tenant_id:
+            continue
+        if wk.get("employee_login_id") not in users_map:
+            continue
         tot = sum(float(e.get(d) or 0.0) for d in DB_DAY_COLS)
         if tot <= 0:
             continue
         proj_pm = str(p.get("pm_login_id") or "").strip().lower()
         if user_role != "admin" and not p.get("is_global") and proj_pm and proj_pm != reviewer_login_id.strip().lower():
-          continue
+            continue
+
 
         key = (wk.get("week_id"), p.get("project_id"))
         grouped.setdefault(key, {"wk": wk, "proj": p, "items": []})["items"].append((e, tot))
@@ -416,12 +421,18 @@ def render_pm_approvals(reviewer_login_id: str, user_role: str):
 
 def render_timesheet_reports():
     sb = get_supabase()
+    tenant_id = st.session_state.get("active_tenant_id") or "TENANT-DEFAULT"
     st.subheader("Timesheet & Utilization Intelligence Reports")
 
-    timesheets = sb.table("ll_timesheets").select("*").execute().data or []
-    entries = sb.table("ll_timesheet_entries").select("*, ll_projects(project_code, client_name, project_name, currency), ll_tasks(task_name, is_billable)").execute().data or []
-    allocs = sb.table("ll_allocations").select("*").execute().data or []
-    users_map = {u["login_id"]: u["full_name"] for u in (sb.table("ll_users").select("login_id, full_name").execute().data or [])}
+    users_map = {u["login_id"]: u["full_name"] for u in (sb.table("ll_users").select("login_id, full_name").eq("tenant_id", tenant_id).execute().data or [])}
+    timesheets = [w for w in (sb.table("ll_timesheets").select("*").execute().data or [])
+                  if (w.get("tenant_id") or "TENANT-DEFAULT") == tenant_id or w.get("employee_login_id") in users_map]
+    wk_ids = {w["week_id"] for w in timesheets}
+    entries = [e for e in (sb.table("ll_timesheet_entries").select("*, ll_projects(project_code, client_name, project_name, currency), ll_tasks(task_name, is_billable)").execute().data or [])
+               if e.get("week_id") in wk_ids]
+    tenant_pids = {p["project_id"] for p in (sb.table("ll_projects").select("project_id").eq("tenant_id", tenant_id).execute().data or [])}
+    allocs = [a for a in (sb.table("ll_allocations").select("*").execute().data or []) if a.get("project_id") in tenant_pids]
+
 
     if not entries:
         st.info("No timesheet entries logged yet.")
