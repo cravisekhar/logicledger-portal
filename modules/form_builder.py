@@ -209,7 +209,9 @@ def _render_launcher(sb, user: dict, sidebar_tenant_id: str | None, tenants: lis
 
         b1, b2, b3, _b4 = st.columns([1.5, 1.3, 1.3, 3])
         if b1.button("🛠️ Create / Modify", type="primary", key="fb_open_btn"):
-            base = {"tenant_id": tid, "module": module}
+            t_label = t_names[tid] if user.get("role") == "super_admin" else f"{own.get('company_name') or tid} ({tid})"
+            base = {"tenant_id": tid, "tenant_label": t_label, "module": module}
+
             if sel == NEW_FORM:
                 taken = {n.lower() for n in list(builtin) + list(mod_layouts)}
                 if not new_name:
@@ -261,8 +263,10 @@ def _render_studio(sb, user: dict, ctx: dict):
         st.session_state["fb_studio_open"] = False
         st.rerun()
     mode = "Extends built-in form" if ctx["form_mode"] == "existing" else "New standalone form"
-    h2.markdown(f"**Tenant:** `{ctx['tenant_id']}` · **Module:** {ctx['module']} · "
+    t_disp = ctx.get("tenant_label") or ctx["tenant_id"]
+    h2.markdown(f"**Tenant:** `{t_disp}` · **Module:** {ctx['module']} · "
                 f"**Form:** {ctx['form_name']} · _{mode}_")
+
     if h3.button("👁️ Preview", key="fb_top_preview", use_container_width=True):
         st.session_state["fb_preview"] = not st.session_state.get("fb_preview", False)
     deploy_top = h4.button("🚀 Deploy", type="primary", key="fb_top_deploy", use_container_width=True)
