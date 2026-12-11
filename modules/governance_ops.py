@@ -542,10 +542,16 @@ def _render_org_settings_tab(sb, tenant_id: str, current_user: dict):
 
 
 
-def render_governance_ops(current_user: dict, tenant_id: str, company_name: str = "LogicLedger Systems"):
-    """Main entry point for Phase 3 Governance & Ops module."""
+def render_governance_ops(current_user: dict, tenant_id: str, company_name: str = "LogicLedger Systems", view: str = "all"):
+    """Main entry point for Phase 3 Governance & Ops module.
+
+    view="timesheets": Timesheet Compliance + Project Expenses (Timesheets -> Compliance & Expenses).
+    view="admin": Period Lock & Audit + Organization Settings (Admin -> Period Lock & Settings).
+    view="all": every tab (legacy callers).
+    """
     sb = get_supabase_client()
     role = current_user.get("role", "")
+    is_org_admin = role in ("super_admin", "admin")
     if "uat_seed_banner" in st.session_state:
         kind, msg = st.session_state.pop("uat_seed_banner")
         if kind == "success":
@@ -553,23 +559,43 @@ def render_governance_ops(current_user: dict, tenant_id: str, company_name: str 
         else:
             st.error(msg)
 
-    if role in ("super_admin", "admin", "pm"):
-        t1, t2, t3, t4 = st.tabs(
-            ["Timesheet Compliance", "Period Lock & Audit", "Project Expenses", "Organization Settings"]
-        )
-        with t1:
-            _render_compliance_tab(sb, tenant_id, company_name)
-        with t2:
-            if role in ("super_admin", "admin"):
-                _render_period_lock_tab(sb, tenant_id, current_user)
-            else:
-                st.info("Period Lock controls are restricted to Organization Admins and Super Admins.")
-        with t3:
-            _render_expenses_tab(sb, tenant_id, current_user)
-        with t4:
-            if role in ("super_admin", "admin"):
-                _render_org_settings_tab(sb, tenant_id, current_user)
-            else:
-                st.info("Organization Settings are restricted to Admins.")
-    else:
+    if view == "admin":
+        if not is_org_admin:
+            st.info("Period Lock & Organization Settings are restricted to Organization Admins and Super Admins.")
+            return
+        t_lock, t_org = st.tabs(["Period Lock & Audit", "Organization Settings"])
+        with t_lock:
+            _render_period_lock_tab(sb, tenant_id, current_user)
+        with t_org:
+            _render_org_settings_tab(sb, tenant_id, current_user)
+        return
+
+    if role not in ("super_admin", "admin", "pm"):
         _render_expenses_tab(sb, tenant_id, current_user)
+        return
+
+    if view == "timesheets":
+        t_comp, t_exp = st.tabs(["Timesheet Compliance", "Project Expenses"])
+        with t_comp:
+            _render_compliance_tab(sb, tenant_id, company_name)
+        with t_exp:
+            _render_expenses_tab(sb, tenant_id, current_user)
+        return
+
+    t1, t2, t3, t4 = st.tabs(
+        ["Timesheet Compliance", "Period Lock & Audit", "Project Expenses", "Organization Settings"]
+    )
+    with t1:
+        _render_compliance_tab(sb, tenant_id, company_name)
+    with t2:
+        if is_org_admin:
+            _render_period_lock_tab(sb, tenant_id, current_user)
+        else:
+            st.info("Period Lock controls are restricted to Organization Admins and Super Admins.")
+    with t3:
+        _render_expenses_tab(sb, tenant_id, current_user)
+    with t4:
+        if is_org_admin:
+            _render_org_settings_tab(sb, tenant_id, current_user)
+        else:
+            st.info("Organization Settings are restricted to Admins.")

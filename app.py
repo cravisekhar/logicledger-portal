@@ -678,7 +678,7 @@ elif selected_module == "timesheets":
     elif active_sub == "📥 Import Timesheets":
         render_external_timesheet_importer()
     else:
-        render_governance_ops(user, effective_tenant_id, company_nm)
+        render_governance_ops(user, effective_tenant_id, company_nm, view="timesheets")
 
 elif selected_module == "reports":
     if user["role"] == "client":
@@ -709,7 +709,7 @@ elif selected_module == "admin":
     elif active_sub == "📜 Audit Trail":
         render_audit_log_viewer(effective_tenant_id)
     else:
-        render_governance_ops(user, effective_tenant_id, company_nm)
+        render_governance_ops(user, effective_tenant_id, company_nm, view="admin")
 
 elif selected_module == "billing":
     if active_sub == "💳 Expense Claims & Approvals":

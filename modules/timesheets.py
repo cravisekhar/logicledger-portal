@@ -34,41 +34,49 @@ def _effective_window(proj: dict, alloc: dict | None) -> tuple[date, date]:
 
 
 def _timesheet_employee_scope(sb, viewer_id: str, tenant_id: str) -> tuple[dict, bool]:
-    """Returns ({label: login_id} of employees the viewer may open, viewer_can_review_others)."""
-    auth = st.session_state.get("auth_user") or {}
-    perms = st.session_state.get("active_permissions") or {}
-    role = str(auth.get("role", "")).lower()
-    is_admin = role in ("super_admin", "admin")
-    is_manager = role in ("pm", "delivery_manager") or bool(perms.get("can_approve_timesheets"))
+    """Returns ({label: login_id} of employees the viewer may open, show_employee_dropdown).
 
-    users = [
-        u for u in (sb.table("ll_users").select("*").eq("is_active", True).execute().data or [])
-        if (u.get("tenant_id") or "TENANT-DEFAULT") == tenant_id
-        and u.get("role") not in ("client", "super_admin")
-        and u.get("timesheet_enabled", True)
-    ]
-    if is_admin:
-        scoped = users
-    elif is_manager:
-        my_pids = {
-            p["project_id"] for p in (sb.table("ll_projects").select("project_id, pm_login_id, delivery_manager_id").eq("tenant_id", tenant_id).execute().data or [])
-            if viewer_id in (p.get("pm_login_id"), p.get("delivery_manager_id"))
-        }
-        team_ids = {
-            a["employee_login_id"] for a in (sb.table("ll_allocations").select("employee_login_id, project_id").execute().data or [])
-            if a["project_id"] in my_pids
-        }
-        scoped = [u for u in users if u["login_id"] in team_ids]
-    else:
-        scoped = []
+    super_admin / employee (default): own record only, no dropdown.
+    admin: active, timesheet-enabled staff of the active tenant.
+    pm / delivery_manager: themselves + staff allocated to projects they manage in the active tenant.
+    """
+    auth = st.session_state.get("auth_user") or {}
+    role = str(auth.get("role", "")).lower()
 
     opts = {}
     if auth.get("timesheet_enabled", True):
         opts[f"{auth.get('display_name') or auth.get('full_name') or viewer_id} ({viewer_id}) — Me"] = viewer_id
-    for u in sorted(scoped, key=lambda x: str(x.get("full_name") or x["login_id"]).lower()):
-        if u["login_id"] != viewer_id:
+
+    if role == "admin":
+        scope_ids = None
+    elif role in ("pm", "delivery_manager"):
+        my_pids = [
+            p["project_id"] for p in (
+                sb.table("ll_projects").select("project_id, pm_login_id, delivery_manager_id")
+                .eq("tenant_id", tenant_id).execute().data or []
+            )
+            if viewer_id in (p.get("pm_login_id"), p.get("delivery_manager_id"))
+        ]
+        scope_ids = {
+            a["employee_login_id"] for a in (
+                sb.table("ll_allocations").select("employee_login_id")
+                .eq("tenant_id", tenant_id).in_("project_id", my_pids).execute().data or []
+            )
+        } if my_pids else set()
+    else:
+        return opts, False
+
+    users = (
+        sb.table("ll_users").select("login_id, full_name, role")
+        .eq("tenant_id", tenant_id).eq("is_active", True).eq("timesheet_enabled", True)
+        .execute().data or []
+    )
+    for u in sorted(users, key=lambda x: str(x.get("full_name") or x["login_id"]).lower()):
+        if u["login_id"] == viewer_id or u.get("role") in ("client", "super_admin"):
+            continue
+        if scope_ids is None or u["login_id"] in scope_ids:
             opts[f"{u.get('full_name') or u['login_id']} ({u['login_id']})"] = u["login_id"]
-    return opts, (is_admin or is_manager)
+    return opts, True
 
 
 def _shift_ts_week(days: int):
@@ -86,9 +94,12 @@ def render_employee_timesheet(employee_login_id: str, employee_name: str):
 
     emp_opts, can_review_others = _timesheet_employee_scope(sb, viewer_id, tenant_id)
     if not emp_opts:
-        st.info("Timesheets are not enabled for your account and no team members are available to review.")
+        if str((st.session_state.get("auth_user") or {}).get("role", "")).lower() == "super_admin":
+            st.info("Super Admin is a platform-level account and does not log or inspect individual employee timesheets here.")
+        else:
+            st.info("Timesheets are not enabled for your account and no team members are available to review.")
         return
-    if len(emp_opts) > 1:
+    if can_review_others and len(emp_opts) > 1:
         emp_labels = list(emp_opts.keys())
         def_idx = next((i for i, k in enumerate(emp_labels) if emp_opts[k] == viewer_id), 0)
         sel_label = st.selectbox("👤 Select Employee", emp_labels, index=def_idx, key="ts_emp_switcher")
