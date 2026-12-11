@@ -518,9 +518,9 @@ def _render_org_settings_tab(sb, tenant_id: str, current_user: dict):
             st.success("Organization settings updated.")
             st.rerun()
 
-    if str(current_user.get("role", "")).lower().replace(" ", "_") in ("super_admin", "admin"):
+    if str(current_user.get("role", "")).lower().replace(" ", "_") == "super_admin":
         st.divider()
-        st.markdown("#### 🧪 Enterprise UAT Data Generator")
+        st.markdown("#### 🧪 Enterprise UAT Data Generator (Super Admin Only)")
         st.caption(f"Target Org ID: `{tenant_id}` — Seeds 25 staff, 6 projects, 50 allocations, 8 weeks of timesheets, invoices, leaves & 6 pipeline deals.")
         if st.button("🚀 Seed Full UAT Dataset Now", key="btn_run_uat_seed", type="primary"):
             try:
@@ -536,6 +536,7 @@ def _render_org_settings_tab(sb, tenant_id: str, current_user: dict):
             except Exception as e:
                 st.session_state["uat_seed_banner"] = ("error", f"UAT Seeder failed: {getattr(e, 'message', str(e))}")
             st.rerun()
+
 
 
 
