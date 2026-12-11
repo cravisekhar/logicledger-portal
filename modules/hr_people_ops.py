@@ -107,7 +107,7 @@ def _render_biometric_swipe_importer(sb, tenant_id: str, actor_id: str):
 def render_attendance_and_shifts(current_user: dict, tenant_id: str, can_manage_hr: bool):
     sb = get_supabase()
     emp_id = current_user["login_id"]
-    users = [u for u in (sb.table("ll_users").select("login_id, full_name, role").eq("is_active", True).execute().data or []) if u.get("role") != "client"]
+    users = [u for u in (sb.table("ll_users").select("login_id, full_name, role").eq("tenant_id", tenant_id).eq("is_active", True).execute().data or []) if u.get("role") != "client"]
     u_map = {u["login_id"]: u.get("full_name") or u["login_id"] for u in users}
 
     st.subheader("🕒 Hybrid Attendance (Web + Biometric) & Shift Roster")
@@ -183,7 +183,7 @@ def render_attendance_and_shifts(current_user: dict, tenant_id: str, can_manage_
 def render_appreciation_wall(current_user: dict, tenant_id: str):
     sb = get_supabase()
     actor_id = current_user["login_id"]
-    users = [u for u in (sb.table("ll_users").select("login_id, full_name, role").eq("is_active", True).execute().data or []) if u.get("role") != "client"]
+    users = [u for u in (sb.table("ll_users").select("login_id, full_name, role").eq("tenant_id", tenant_id).eq("is_active", True).execute().data or []) if u.get("role") != "client"]
     u_map = {u["login_id"]: u.get("full_name") or u["login_id"] for u in users}
 
     st.subheader("🏆 Employee Appreciation & Recognition Wall")
