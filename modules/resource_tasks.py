@@ -7,12 +7,16 @@ from shared.excel_io import render_excel_io_bar
 
 def render_tasks_and_allocations(user_role: str, current_login_id: str):
     sb = get_supabase()
+    tenant_id = st.session_state.get("active_tenant_id") or "TENANT-DEFAULT"
     st.subheader("Task Master (Global & Project-Level)")
 
-    active_projects = sb.table("ll_projects").select("*").eq("status", "Active").execute().data or []
+    active_projects = sb.table("ll_projects").select("*").eq("tenant_id", tenant_id).eq("status", "Active").execute().data or []
+    tenant_pids = {p["project_id"] for p in active_projects}
     code_to_id = {p["project_code"].upper(): p["project_id"] for p in active_projects}
 
-    tasks = sb.table("ll_tasks").select("*, ll_projects(project_code, project_name)").eq("is_active", True).execute().data or []
+    raw_tasks = sb.table("ll_tasks").select("*, ll_projects(project_code, project_name, tenant_id)").eq("is_active", True).execute().data or []
+    tasks = [t for t in raw_tasks if t.get("project_id") is None or t.get("project_id") in tenant_pids]
+
     task_rows = []
     for t in tasks:
         p_info = t.get("ll_projects")
