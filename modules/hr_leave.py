@@ -160,7 +160,7 @@ def _render_leave_hub(sb, tenant_id: str, current_user: dict, can_approve_leave:
         pending = sb.table("ll_leave_requests").select("*").eq("tenant_id", tenant_id).eq("status", "Pending").order("start_date").execute().data or []
         if pending:
             st.markdown("#### ⏳ Pending Leave Approvals (Auto-Syncs to Timesheets on Approval)")
-            users_map = {u["login_id"]: u.get("full_name") or u["login_id"] for u in (sb.table("ll_users").select("login_id, full_name").execute().data or [])}
+            users_map = {u["login_id"]: u.get("full_name") or u["login_id"] for u in (sb.table("ll_users").select("login_id, full_name").eq("tenant_id", tenant_id).execute().data or [])}
             allocs = sb.table("ll_allocations").select("employee_login_id, allocation_pct, start_date, end_date, ll_projects(project_code, is_global)").execute().data or []
             for lr in pending:
                 e_lid = lr["employee_login_id"]
