@@ -62,7 +62,8 @@ def _render_run_billing(sb, tenant_id: str, actor_id: str, seller: dict):
 
     allocs = sb.table("ll_allocations").select("*").eq("project_id", pid).execute().data or []
     rate_map = {a["employee_login_id"]: float(a.get("bill_rate") or 0) for a in allocs}
-    users_map = {u["login_id"]: u["full_name"] for u in (sb.table("ll_users").select("login_id, full_name").execute().data or [])}
+    users_map = {u["login_id"]: u["full_name"] for u in (sb.table("ll_users").select("login_id, full_name").eq("tenant_id", tenant_id).execute().data or [])}
+
 
     unbilled_rows, entry_ids_to_lock = [], []
     for e in raw_entries:
@@ -372,7 +373,9 @@ def _render_revrec_ledger(sb, tenant_id: str):
                 if (p.get("tenant_id") or "TENANT-DEFAULT") == tenant_id]
     entries = sb.table("ll_timesheet_entries").select("*, ll_timesheets(employee_login_id), ll_tasks(is_billable)").eq("line_status", "Approved").execute().data or []
     allocs = sb.table("ll_allocations").select("*").execute().data or []
-    invoices = sb.table("ll_invoices").select("*").neq("status", "Cancelled").execute().data or []
+    invoices = [i for i in (sb.table("ll_invoices").select("*").neq("status", "Cancelled").execute().data or [])
+            if (i.get("tenant_id") or "TENANT-DEFAULT") == tenant_id]
+
 
     rate_map = {(a["project_id"], a["employee_login_id"]): float(a.get("bill_rate") or 0) for a in allocs}
     rows = []
