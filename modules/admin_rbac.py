@@ -37,18 +37,23 @@ def _seed_default_roles(supabase, tenant_id: str, subscribed_modules: list[str])
         }).execute()
 
 
-def _save_tenant(supabase, payload: dict, tenant_id: str | None = None):
-    """Insert (tenant_id=None) or update ll_tenants; retries without the Form Builder flag if its column is missing."""
+def _save_tenant(supabase, payload: dict, tenant_id: str | None = None) -> bool:
+    """Insert (tenant_id=None) or update ll_tenants; retries without the Form Builder flag if its column is missing.
+
+    Returns False when the flag could not be saved, so callers can keep the warning on screen instead of rerunning.
+    """
     def _run(p):
         q = supabase.table("ll_tenants")
         (q.update(p).eq("tenant_id", tenant_id) if tenant_id else q.insert(p)).execute()
     try:
         _run(payload)
+        return True
     except Exception:
         if FB_FLAG not in payload:
             raise
         _run({k: v for k, v in payload.items() if k != FB_FLAG})
         st.warning(f"Saved without the Form Builder setting — `ll_tenants.{FB_FLAG}` is missing. Run: `{FB_MIGRATION_SQL}`")
+        return False
 
 
 def _sync_new_tenant_fb_default():
@@ -92,7 +97,7 @@ def _render_tenant_manager(supabase):
                     st.error("Please fill in all required (*) fields.")
                 else:
                     tid = f"TEN-{uuid.uuid4().hex[:6].upper()}"
-                    _save_tenant(supabase, {
+                    fb_saved = _save_tenant(supabase, {
                         "tenant_id": tid,
                         "company_name": company_name.strip(),
                         "currency": org_curr,
@@ -117,7 +122,8 @@ def _render_tenant_manager(supabase):
                     st.success(f"Organization '{company_name}' ({tid}) & Admin created!")
                     st.session_state.pop("new_tenant_fb", None)
                     st.cache_data.clear()
-                    st.rerun()
+                    if fb_saved:
+                        st.rerun()
 
     if tenants:
         st.dataframe(
@@ -143,21 +149,21 @@ def _render_tenant_manager(supabase):
                                     value=bool(cur.get("allow_admin_role_builder", True)))
                 fl1, fi1, _fl2, _fi2 = form_row_2col()
                 field_label(fl1, "Form Builder")
-                e_fb = fi1.checkbox("Enable Form Builder for Tenant Admins", value=bool(cur.get(FB_FLAG)),
-                                    key=f"edit_fb_{sel_tid}")
+                cur_fb = bool(cur.get(FB_FLAG))
+                e_fb = fi1.checkbox("Enable Form Builder for Tenant Admins", value=cur_fb)
                 e_mods = st.multiselect("Subscribed Modules", list(MODULE_REGISTRY.keys()),
                                         default=[m for m in (cur.get("subscribed_modules") or []) if m in MODULE_REGISTRY],
                                         format_func=lambda k: MODULE_REGISTRY[k]["label"])
                 if st.form_submit_button("Save Organization Changes", type="primary"):
-                    _save_tenant(supabase, {
-                        "currency": e_curr,
-                        "subscribed_modules": e_mods,
-                        "allow_admin_role_builder": e_rb,
-                        FB_FLAG: e_fb,
-                    }, tenant_id=sel_tid)
+                    e_payload = {"currency": e_curr, "subscribed_modules": e_mods, "allow_admin_role_builder": e_rb}
+                    # Only write the flag when changed here, so a stale form can't undo a Platform Studio toggle.
+                    if e_fb != cur_fb:
+                        e_payload[FB_FLAG] = e_fb
+                    fb_saved = _save_tenant(supabase, e_payload, tenant_id=sel_tid)
                     st.success("Organization updated!")
                     st.cache_data.clear()
-                    st.rerun()
+                    if fb_saved:
+                        st.rerun()
 
 def _module_checkboxes(available_mods: list[str], selected: list[str], key_prefix: str) -> list[str]:
     st.markdown("**Module Access**")
