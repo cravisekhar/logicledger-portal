@@ -1,5 +1,5 @@
 # modules/form_builder.py
-"""Platform Studio -> Form Builder: Screen 1 (Form Launcher) and Screen 2 (Visual Form Studio)."""
+"""Platform Studio -> Form Builder: Screen 1 (Form Launcher) and Screen 2 (Full-Screen Visual Studio)."""
 import hashlib
 from datetime import datetime, timezone
 import streamlit as st
@@ -7,28 +7,21 @@ from shared.db import get_supabase
 from shared.custom_fields import render_custom_field_builder, log_audit_event
 from shared.form_grid import form_row_2col, field_label
 from shared.form_builder_runtime import (
-    MIGRATION_FILE, DATA_TYPES, LOOKUPS, MODULES, BUILTIN_FORMS, CORE_TABLES,
+    MIGRATION_FILE, DATA_TYPES, LOOKUPS, ROLE_CHOICES, MODULES, BUILTIN_FORMS, CORE_TABLES,
     humanize, slugify, core_columns, custom_columns, render_layout_fields, published_layouts,
 )
-
-try:
-    from streamlit_sortables import sort_items
-except ImportError:  # headless / not installed -> button-based fallback
-    sort_items = None
 
 FB_FLAG = "allow_tenant_admin_form_builder"
 FB_MIGRATION_SQL = f"ALTER TABLE ll_tenants ADD COLUMN IF NOT EXISTS {FB_FLAG} BOOLEAN NOT NULL DEFAULT FALSE;"
 NEW_FORM = "NEW"
-_FIELD_PROPS = ("field_key", "label", "data_type", "options", "source", "full_width", "required", "default")
+_FIELD_PROPS = ("item_type", "field_key", "label", "data_type", "options", "source", "full_width", "required", "default", "placeholder")
 
 
 def default_form_builder_access(plan_tier: str | None) -> bool:
-    """Enterprise tenants get Form Builder for their admins by default; lower tiers do not."""
     return str(plan_tier or "").strip().lower() == "enterprise"
 
 
 def can_access_form_builder(user: dict, tenant_rec: dict | None) -> bool:
-    """super_admin: always. admin: only if the tenant has allow_tenant_admin_form_builder. Others: never."""
     role = user.get("role")
     if role == "super_admin":
         return True
@@ -36,7 +29,6 @@ def can_access_form_builder(user: dict, tenant_rec: dict | None) -> bool:
 
 
 def set_form_builder_access(sb, tenant_id: str, enabled: bool, actor_login_id: str) -> bool:
-    """Persists the tenant flag. Returns False (with guidance) if the column is missing."""
     try:
         sb.table("ll_tenants").update({FB_FLAG: bool(enabled)}).eq("tenant_id", tenant_id).execute()
     except Exception:
@@ -54,10 +46,29 @@ def _on_quick_toggle(tenant_id: str, actor_login_id: str, key: str):
         st.session_state[key] = not st.session_state[key]
 
 
-# ---------------------------------------------------------------- canvas state helpers
 def _new_field(col: dict) -> dict:
-    return {**{k: col.get(k) for k in ("field_key", "label", "data_type", "options", "source")},
-            "label": col.get("label") or humanize(col["field_key"]), "full_width": False, "required": False, "default": ""}
+    return {
+        "item_type": "field",
+        "field_key": col["field_key"],
+        "label": col.get("label") or humanize(col["field_key"]),
+        "data_type": col.get("data_type") or "text",
+        "options": col.get("options") or "",
+        "source": col.get("source") or "core",
+        "full_width": False,
+        "required": False,
+        "default": "",
+        "placeholder": "",
+    }
+
+
+def _add_section(title: str, subtitle: str = ""):
+    canvas = st.session_state.setdefault("fb_canvas", [])
+    sec_id = f"sec_{len(canvas) + 1}_{slugify(title) or 'group'}"
+    canvas.append({
+        "item_type": "section", "field_key": sec_id, "label": title.strip() or "Section Header",
+        "data_type": "section", "options": "", "source": "section",
+        "full_width": True, "required": False, "default": "", "placeholder": subtitle.strip(),
+    })
 
 
 def _clear_field_widgets():
@@ -88,18 +99,21 @@ def _on_table_change():
     _clear_field_widgets()
 
 
-def _open_studio(ctx: dict, fields: list[dict]):
+def _open_studio(ctx: dict, fields: list[dict], settings: dict | None = None):
     _clear_field_widgets()
     st.session_state.pop("fb_table", None)
     st.session_state["fb_ctx"] = ctx
     st.session_state["fb_canvas"] = [dict(f) for f in fields]
+    st.session_state["fb_settings"] = {
+        "submit_label": (settings or {}).get("submit_label") or "💾 Save & Submit",
+        "secondary_button": (settings or {}).get("secondary_button") or "None",
+        "success_message": (settings or {}).get("success_message") or "Saved successfully!",
+        "allowed_roles": (settings or {}).get("allowed_roles") or ["All Roles"],
+    }
     st.session_state["fb_table_pending"] = ctx.get("table")
     st.session_state["fb_preview"] = False
     st.session_state["fb_studio_open"] = True
     st.rerun()
-
-
-# ---------------------------------------------------------------- entry point
 def _own_tenant_if_enabled(sb, tenant_id: str | None) -> dict | None:
     if not tenant_id:
         return None
@@ -130,10 +144,9 @@ def render_form_builder(user: dict, sidebar_tenant_id: str | None, tenants: list
     _render_launcher(sb, user, sidebar_tenant_id, tenants, own)
 
 
-# ---------------------------------------------------------------- Screen 1: Form Launcher
 def _render_launcher(sb, user: dict, sidebar_tenant_id: str | None, tenants: list[dict], own: dict | None):
     st.subheader("🧱 Form Builder")
-    st.caption("Pick a module and form, then **Create / Modify** to open the visual studio.")
+    st.caption("Select a module and form, then click **Create / Modify** to open the full-screen visual studio.")
 
     l1, i1, l2, i2 = form_row_2col()
     field_label(l1, "🎯 Target Tenant")
@@ -146,7 +159,6 @@ def _render_launcher(sb, user: dict, sidebar_tenant_id: str | None, tenants: lis
         tid = i1.selectbox("Target Tenant", t_ids, format_func=lambda k: t_names[k],
                            index=t_ids.index(sidebar_tenant_id) if sidebar_tenant_id in t_ids else 0,
                            key="fb_target_tenant", label_visibility="collapsed")
-        # Re-read the flag so the mirror checkbox reflects the latest saved value, not the 60s cache.
         try:
             fresh = sb.table("ll_tenants").select(FB_FLAG).eq("tenant_id", tid).execute().data or []
             cur_flag = bool((fresh[0] if fresh else {}).get(FB_FLAG))
@@ -163,7 +175,7 @@ def _render_launcher(sb, user: dict, sidebar_tenant_id: str | None, tenants: lis
                      disabled=True, label_visibility="collapsed")
 
     try:
-        layouts = (sb.table("ll_form_layouts").select("form_name, form_mode, target_table, is_published, layout_json")
+        layouts = (sb.table("ll_form_layouts").select("layout_id, target_page, form_name, form_mode, target_table, is_published, layout_json")
                    .eq("tenant_id", tid).execute().data or [])
     except Exception:
         st.error(f"Form Builder tables are missing. Run `{MIGRATION_FILE}` in Supabase.")
@@ -195,54 +207,80 @@ def _render_launcher(sb, user: dict, sidebar_tenant_id: str | None, tenants: lis
             new_name = i5.text_input("New Form Name", key="fb_new_name", placeholder="e.g., Vendor Onboarding",
                                      label_visibility="collapsed").strip()
 
-        if st.button("🛠️ Create / Modify", type="primary", key="fb_open_btn"):
+        b1, b2, b3, _b4 = st.columns([1.5, 1.3, 1.3, 3])
+        if b1.button("🛠️ Create / Modify", type="primary", key="fb_open_btn"):
             base = {"tenant_id": tid, "module": module}
             if sel == NEW_FORM:
                 taken = {n.lower() for n in list(builtin) + list(mod_layouts)}
                 if not new_name:
                     st.error("Enter a New Form Name.")
                 elif new_name.lower() in taken:
-                    st.error(f"A form named '{new_name}' already exists in {module} — select it from the list to modify it.")
+                    st.error(f"A form named '{new_name}' already exists in {module}.")
                 else:
                     _open_studio({**base, "form_name": new_name, "form_mode": "new", "table": None, "locked_table": False}, [])
             else:
                 kind, name = sel.split("::", 1)
                 lay = mod_layouts.get(name) or {}
-                fields = (lay.get("layout_json") or {}).get("fields", [])
+                lj = lay.get("layout_json") or {}
+                fields = lj.get("fields", [])
                 if kind == "B":
-                    _open_studio({**base, "form_name": name, "form_mode": "existing", "table": builtin[name][0],
-                                  "locked_table": True}, fields)
+                    tbl = builtin[name][0]
+                    if not fields:
+                        fields = [_new_field(c) for c in core_columns(sb, tid, tbl)]
+                    _open_studio({**base, "form_name": name, "form_mode": "existing", "table": tbl,
+                                  "locked_table": True}, fields, lj.get("settings"))
                 else:
                     _open_studio({**base, "form_name": name, "form_mode": "new", "table": lay.get("target_table"),
-                                  "locked_table": False}, fields)
+                                  "locked_table": False}, fields, lj.get("settings"))
+
+        if sel != NEW_FORM:
+            _, sel_name = sel.split("::", 1)
+            existing_lay = mod_layouts.get(sel_name)
+            if existing_lay:
+                if existing_lay.get("is_published") and b2.button("⏸️ Unpublish", key="fb_unpub_btn"):
+                    sb.table("ll_form_layouts").update({"is_published": False}).eq("layout_id", existing_lay["layout_id"]).execute()
+                    published_layouts.clear()
+                    st.success(f"Unpublished '{sel_name}'.")
+                    st.rerun()
+                if b3.button("🗑️ Delete Layout", key="fb_del_btn"):
+                    sb.table("ll_form_layouts").delete().eq("layout_id", existing_lay["layout_id"]).execute()
+                    published_layouts.clear()
+                    st.success(f"Removed '{sel_name}' layout.")
+                    st.rerun()
 
     with st.expander("🧩 Legacy Custom Fields (ll_custom_fields)", expanded=False):
         render_custom_field_builder(tid, user["login_id"], True)
-
-
-# ---------------------------------------------------------------- Screen 2: Visual Form Studio
 def _render_studio(sb, user: dict, ctx: dict):
-    h1, h2 = st.columns([1.3, 5])
+    st.markdown(
+        "<style>[data-testid='stSidebar']{display:none!important;}"
+        ".block-container{max-width:98%!important;padding-top:1rem!important;}</style>",
+        unsafe_allow_html=True,
+    )
+    h1, h2, h3, h4 = st.columns([1.4, 4.2, 1.0, 1.0])
     if h1.button("← Back to Form Selector", key="fb_back"):
         st.session_state["fb_studio_open"] = False
         st.rerun()
-    mode = "Extends built-in form" if ctx["form_mode"] == "existing" else "New form"
-    h2.markdown(f"**Tenant:** `{ctx['tenant_id']}` &nbsp;·&nbsp; **Module:** {ctx['module']} &nbsp;·&nbsp; "
-                f"**Form:** {ctx['form_name']} &nbsp;·&nbsp; _{mode}_")
+    mode = "Extends built-in form" if ctx["form_mode"] == "existing" else "New standalone form"
+    h2.markdown(f"**Tenant:** `{ctx['tenant_id']}` · **Module:** {ctx['module']} · "
+                f"**Form:** {ctx['form_name']} · _{mode}_")
+    if h3.button("👁️ Preview", key="fb_top_preview", use_container_width=True):
+        st.session_state["fb_preview"] = not st.session_state.get("fb_preview", False)
+    deploy_top = h4.button("🚀 Deploy", type="primary", key="fb_top_deploy", use_container_width=True)
     st.divider()
-    col_left, col_right = st.columns([1.1, 1.9], gap="large")
+
+    col_left, col_right = st.columns([1.0, 2.8], gap="large")
     try:
         with col_left:
             table, available = _render_left_panel(sb, user, ctx)
         with col_right:
-            _render_canvas(sb, user, ctx, table, available)
+            _render_canvas(sb, user, ctx, table, available, deploy_top)
     except Exception as e:
         st.error(f"Form Builder tables are missing or unreachable ({e}). Run `{MIGRATION_FILE}` in Supabase.")
 
 
 def _render_left_panel(sb, user: dict, ctx: dict) -> tuple[str, list[dict]]:
     tid = ctx["tenant_id"]
-    st.markdown("#### 🗂️ Tables & Columns")
+    st.markdown("#### 🗂️ Tables, Sections & Columns")
     ct_rows = (sb.table("ll_tenant_custom_tables").select("table_name, display_name")
                .eq("tenant_id", tid).order("display_name").execute().data or [])
     ct_names = {r["table_name"]: r["display_name"] for r in ct_rows}
@@ -254,14 +292,13 @@ def _render_left_panel(sb, user: dict, ctx: dict) -> tuple[str, list[dict]]:
     if st.session_state.get("fb_table") not in tables:
         st.session_state["fb_table"] = tables[0]
     table = st.selectbox("Select Table", tables, key="fb_table", disabled=ctx["locked_table"], on_change=_on_table_change,
-                         format_func=lambda t: f"🧩 {ct_names[t]} ({t})" if t in ct_names else t,
-                         help=None if ctx["locked_table"] else "Switching tables clears the canvas.")
+                         format_func=lambda t: f"🧩 {ct_names[t]} ({t})" if t in ct_names else t)
 
     if not ctx["locked_table"]:
-        with st.expander("➕ New Table", expanded=False):
+        with st.expander("➕ New Table (No-SQL)", expanded=False):
             disp = st.text_input("Display Name", key="fb_nt_name", placeholder="e.g., Vendor Onboarding")
             slug = f"custom_{slugify(disp)}" if slugify(disp) else ""
-            st.caption(f"Table name: `{slug or 'custom_…'}`")
+            st.caption(f"Table key: `{slug or 'custom_…'}`")
             if st.button("Create Table", key="fb_nt_btn"):
                 if not slug:
                     st.error("Enter a Display Name.")
@@ -271,17 +308,23 @@ def _render_left_panel(sb, user: dict, ctx: dict) -> tuple[str, list[dict]]:
                     sb.table("ll_tenant_custom_tables").insert({
                         "tenant_id": tid, "table_name": slug, "display_name": disp.strip(), "created_by": user["login_id"],
                     }).execute()
-                    log_audit_event(tid, user["login_id"], "Platform Studio", "CREATE", slug, f"Created custom table '{disp.strip()}'")
                     _on_table_change()
                     st.session_state["fb_table_pending"] = slug
                     st.rerun()
 
-    is_core = table in CORE_TABLES and ctx["form_mode"] != "existing"
-    cols = (core_columns(sb, tid, table) if is_core else []) + custom_columns(sb, tid, table)
+    with st.expander("📌 Add Section Header", expanded=False):
+        sec_t = st.text_input("Section Title", key="fb_sec_t", placeholder="e.g., Commercial Terms")
+        sec_s = st.text_input("Subtitle (Optional)", key="fb_sec_s", placeholder="Brief guidance for users")
+        if st.button("Add Section to Canvas", key="fb_sec_btn"):
+            if not sec_t.strip():
+                st.error("Enter a Section Title.")
+            else:
+                _add_section(sec_t, sec_s)
+                st.rerun()
+
+    cols = (core_columns(sb, tid, table) if table in CORE_TABLES else []) + custom_columns(sb, tid, table)
     on_canvas = {f["field_key"] for f in st.session_state.get("fb_canvas", [])}
-    st.markdown("**Columns**")
-    if ctx["form_mode"] == "existing":
-        st.caption("The built-in form already renders its core fields; add custom columns to extend it.")
+    st.markdown("**Available Columns**")
     if not cols:
         st.caption("No columns yet — add one below.")
     for c in cols:
@@ -290,7 +333,7 @@ def _render_left_panel(sb, user: dict, ctx: dict) -> tuple[str, list[dict]]:
         r2.button("➕", key=f"fb_add_{c['field_key']}", disabled=c["field_key"] in on_canvas,
                   on_click=_add_to_canvas, args=(c,), help="Add to canvas")
 
-    with st.expander("➕ Add Column", expanded=False):
+    with st.expander("➕ Add Column to Table", expanded=False):
         c_label = st.text_input("Column Label", key="fb_nc_label", placeholder="e.g., Client PO Number")
         c_key = slugify(c_label)
         st.caption(f"Field key: `{c_key or '…'}`")
@@ -299,7 +342,7 @@ def _render_left_panel(sb, user: dict, ctx: dict) -> tuple[str, list[dict]]:
         if c_type in ("dropdown", "user_lookup"):
             c_opts = st.text_input(
                 "Options", key="fb_nc_opts", value="@ALL_USERS" if c_type == "user_lookup" else "",
-                help="Comma-separated values, or a lookup: " + ", ".join(f"{k} ({v})" for k, v in LOOKUPS.items()),
+                help="Comma-separated values, or: " + ", ".join(f"{k} ({v})" for k, v in LOOKUPS.items()),
             ).strip()
         if st.button("Create Column", key="fb_nc_btn"):
             if not c_key:
@@ -313,90 +356,103 @@ def _render_left_panel(sb, user: dict, ctx: dict) -> tuple[str, list[dict]]:
                     "tenant_id": tid, "table_name": table, "field_key": c_key, "field_label": c_label.strip(),
                     "data_type": c_type, "options": c_opts, "created_by": user["login_id"],
                 }).execute()
-                log_audit_event(tid, user["login_id"], "Platform Studio", "CREATE", f"{table}.{c_key}",
-                                f"Created custom column '{c_label.strip()}' ({c_type})")
                 st.rerun()
     return table, cols
-
-
-def _item_tag(label: str, key: str) -> str:
-    return f"{label} ⟨{key}⟩"
-
-
-def _render_canvas(sb, user: dict, ctx: dict, table: str, available: list[dict]):
-    st.markdown("#### 🧾 Form Canvas")
+def _render_canvas(sb, user: dict, ctx: dict, table: str, available: list[dict], deploy_top: bool):
+    st.markdown("#### 🧾 Visual 2-Column Form Canvas")
     canvas = st.session_state.setdefault("fb_canvas", [])
+    settings = st.session_state.setdefault("fb_settings", {
+        "submit_label": "💾 Save & Submit", "secondary_button": "None",
+        "success_message": "Saved successfully!", "allowed_roles": ["All Roles"],
+    })
     avail_by_key = {c["field_key"]: c for c in available}
-    # Fields whose column no longer exists on this table (e.g. layout saved against another table) are dropped.
-    canvas[:] = [f for f in canvas if f["field_key"] in avail_by_key]
-    on_keys = [f["field_key"] for f in canvas]
+    canvas[:] = [f for f in canvas if f.get("item_type") == "section" or f["field_key"] in avail_by_key]
 
-    if sort_items is not None:
-        a_items = [_item_tag(c["label"], c["field_key"]) for c in available if c["field_key"] not in on_keys]
-        c_items = [_item_tag(f["label"], f["field_key"]) for f in canvas]
-        sig = hashlib.md5("|".join(a_items + ["#"] + c_items).encode()).hexdigest()[:10]
-        res = sort_items(
-            [{"header": "📚 Available Columns", "items": a_items}, {"header": "🧾 Form Canvas", "items": c_items}],
-            multi_containers=True, direction="vertical", key=f"fb_sort_{sig}",
-        )
-        new_keys = [s.rsplit("⟨", 1)[-1].rstrip("⟩") for s in (res[1]["items"] if res and len(res) > 1 else c_items)]
-        if new_keys != on_keys:
-            by_key = {f["field_key"]: f for f in canvas}
-            st.session_state["fb_canvas"] = [by_key.get(k) or _new_field(avail_by_key[k])
-                                             for k in new_keys if k in by_key or k in avail_by_key]
-            st.rerun()
-        st.caption("Drag columns into **Form Canvas** and reorder them; labels come over automatically.")
-    else:
-        st.caption("Drag-and-drop unavailable (`streamlit-sortables` not installed) — use ➕ in the column list and ▲ ▼ to reorder.")
+    with st.expander("🔘 Form Action Buttons & Access Settings", expanded=False):
+        l1, i1, l2, i2 = form_row_2col()
+        field_label(l1, "Primary Button Label")
+        settings["submit_label"] = i1.text_input("Primary Button", value=settings["submit_label"], key="fbs_sub", label_visibility="collapsed") or "💾 Save & Submit"
+        field_label(l2, "Secondary Button")
+        sec_opts = ["None", "Save & Add Another", "Save as Draft"]
+        settings["secondary_button"] = i2.selectbox("Secondary Button", sec_opts, index=sec_opts.index(settings.get("secondary_button", "None")), key="fbs_sec", label_visibility="collapsed")
+        l3, i3, l4, i4 = form_row_2col()
+        field_label(l3, "Success Message")
+        settings["success_message"] = i3.text_input("Success Message", value=settings["success_message"], key="fbs_msg", label_visibility="collapsed")
+        field_label(l4, "Allowed Roles")
+        settings["allowed_roles"] = i4.multiselect("Allowed Roles", ROLE_CHOICES, default=settings.get("allowed_roles") or ["All Roles"], key="fbs_roles", label_visibility="collapsed")
 
     if not canvas:
-        st.info("Canvas is empty. Drag or ➕ add columns from the left panel.")
-    for i, f in enumerate(canvas):
-        k = f["field_key"]
-        with st.expander(f"⚙️ {i + 1}. {k} ({f['data_type']})", expanded=False):
-            l1, i1, l2, i2 = form_row_2col()
-            field_label(l1, "Display Label")
-            f["label"] = i1.text_input("Display Label", value=f["label"], key=f"fbf_{k}_label",
-                                       label_visibility="collapsed").strip() or humanize(k)
-            field_label(l2, "Default Value")
-            f["default"] = i2.text_input("Default Value", value=str(f.get("default") or ""), key=f"fbf_{k}_default",
-                                         label_visibility="collapsed")
-            l3, i3, l4, i4 = form_row_2col()
-            field_label(l3, "Full Width")
-            f["full_width"] = i3.checkbox("Span full row", value=bool(f.get("full_width")), key=f"fbf_{k}_fw")
-            field_label(l4, "Required")
-            f["required"] = i4.checkbox("Required", value=bool(f.get("required")), key=f"fbf_{k}_req")
-            b1, b2, b3, _b4 = st.columns([1, 1, 1.6, 3])
-            b1.button("▲", key=f"fbf_{k}_up", disabled=i == 0, on_click=_move, args=(i, -1))
-            b2.button("▼", key=f"fbf_{k}_dn", disabled=i == len(canvas) - 1, on_click=_move, args=(i, 1))
-            b3.button("🗑️ Remove", key=f"fbf_{k}_rm", on_click=_remove, args=(k,))
+        st.info("Canvas is empty. Click **➕** next to any column (or **📌 Add Section Header**) on the left to build your 2-column form.")
+
+    idx = 0
+    while idx < len(canvas):
+        item = canvas[idx]
+        if item.get("item_type") == "section":
+            with st.container(border=True):
+                s1, s2, s3, s4 = st.columns([5, 0.7, 0.7, 0.7])
+                item["label"] = s1.text_input("Section Title", value=item["label"], key=f"fbf_{item['field_key']}_lbl", label_visibility="collapsed")
+                s2.button("▲", key=f"fbf_{item['field_key']}_up", disabled=idx == 0, on_click=_move, args=(idx, -1))
+                s3.button("▼", key=f"fbf_{item['field_key']}_dn", disabled=idx == len(canvas) - 1, on_click=_move, args=(idx, 1))
+                s4.button("✕", key=f"fbf_{item['field_key']}_rm", on_click=_remove, args=(item["field_key"],))
+            idx += 1
+            continue
+
+        pair = [(idx, item)]
+        if not item.get("full_width") and idx + 1 < len(canvas) and canvas[idx + 1].get("item_type") != "section" and not canvas[idx + 1].get("full_width"):
+            pair.append((idx + 1, canvas[idx + 1]))
+
+        cols_ui = st.columns(1 if item.get("full_width") else 2, gap="medium")
+        for col_slot, (pos, f) in enumerate(pair):
+            k = f["field_key"]
+            with cols_ui[col_slot].container(border=True):
+                t1, t2, t3, t4 = st.columns([4.5, 0.7, 0.7, 0.7])
+                t1.markdown(f"**{pos + 1}. `{k}`** · _{f['data_type']}_")
+                t2.button("▲", key=f"fbf_{k}_up", disabled=pos == 0, on_click=_move, args=(pos, -1))
+                t3.button("▼", key=f"fbf_{k}_dn", disabled=pos == len(canvas) - 1, on_click=_move, args=(pos, 1))
+                t4.button("✕", key=f"fbf_{k}_rm", on_click=_remove, args=(k,))
+                c1, c2 = st.columns(2)
+                f["label"] = c1.text_input("Label", value=f["label"], key=f"fbf_{k}_label") or humanize(k)
+                f["placeholder"] = c2.text_input("Placeholder / Help", value=str(f.get("placeholder") or ""), key=f"fbf_{k}_ph")
+                o1, o2, o3 = st.columns([1.4, 1, 1])
+                f["default"] = o1.text_input("Default", value=str(f.get("default") or ""), key=f"fbf_{k}_default")
+                f["full_width"] = o2.checkbox("Full Width", value=bool(f.get("full_width")), key=f"fbf_{k}_fw")
+                f["required"] = o3.checkbox("Required", value=bool(f.get("required")), key=f"fbf_{k}_req")
+        idx += len(pair)
 
     st.divider()
-    p1, p2, _p3 = st.columns([1, 1, 3])
-    if p1.button("👁️ Preview", key="fb_preview_btn"):
+    p1, p2, _p3 = st.columns([1.2, 1.4, 3])
+    if p1.button("👁️ Preview Form", key="fb_preview_btn"):
         st.session_state["fb_preview"] = not st.session_state.get("fb_preview", False)
-    if p2.button("🚀 Deploy", type="primary", key="fb_deploy_btn"):
-        _deploy(sb, user, ctx, table, canvas)
+    deploy_bot = p2.button("🚀 Deploy to Module", type="primary", key="fb_deploy_btn")
+    if deploy_top or deploy_bot:
+        _deploy(sb, user, ctx, table, canvas, settings)
+
     if st.session_state.get("fb_preview") and canvas:
-        st.markdown("##### 👁️ Live Preview")
+        st.markdown("##### 👁️ Live 2-Column ERP Form Preview")
         sig = hashlib.md5(repr([[f.get(p) for p in _FIELD_PROPS] for f in canvas]).encode()).hexdigest()[:10]
         with st.container(border=True):
             render_layout_fields(sb, ctx["tenant_id"], [dict(f) for f in canvas], key_prefix=f"fbp_{sig}")
+            b1, b2, _b3 = st.columns([1.4, 1.6, 3])
+            b1.button(settings["submit_label"], type="primary", disabled=True, key="fbp_btn_pri")
+            if settings.get("secondary_button") != "None":
+                b2.button(f"➕ {settings['secondary_button']}", disabled=True, key="fbp_btn_sec")
 
 
-def _deploy(sb, user: dict, ctx: dict, table: str, canvas: list[dict]):
-    if not canvas:
-        st.error("Add at least one field to the canvas before deploying.")
+def _deploy(sb, user: dict, ctx: dict, table: str, canvas: list[dict], settings: dict):
+    real_fields = [f for f in canvas if f.get("item_type") != "section"]
+    if not real_fields:
+        st.error("Add at least one data column to the canvas before deploying.")
         return
     fields = [{p: f.get(p) for p in _FIELD_PROPS} for f in canvas]
     sb.table("ll_form_layouts").upsert({
         "tenant_id": ctx["tenant_id"], "form_name": ctx["form_name"], "target_page": ctx["module"],
-        "target_table": table, "form_mode": ctx["form_mode"], "layout_json": {"fields": fields},
+        "target_table": table, "form_mode": ctx["form_mode"],
+        "layout_json": {"fields": fields, "settings": settings},
         "is_published": True, "created_by": user["login_id"], "updated_at": datetime.now(timezone.utc).isoformat(),
     }, on_conflict="tenant_id,target_page,form_name").execute()
     published_layouts.clear()
     log_audit_event(ctx["tenant_id"], user["login_id"], "Platform Studio", "DEPLOY", f"{ctx['module']}/{ctx['form_name']}",
-                    f"Deployed {len(fields)}-field form on {table}")
+                    f"Deployed {len(real_fields)}-field form on {table}")
     where = (f"the built-in **{ctx['form_name']}** form" if ctx["form_mode"] == "existing"
              else f"**{ctx['module']} → 🧾 Custom Forms**")
     st.success(f"Deployed! Live in {where}.")
