@@ -42,6 +42,15 @@ def get_custom_fields(sb, tenant_id: str, target_entity: str, active_only: bool 
 
 
 def render_custom_field_inputs(sb, tenant_id: str, target_entity: str, existing_data: dict | None = None, key_prefix: str = "cf") -> tuple[dict, list[str]]:
+    """Renders ll_custom_fields inputs plus any custom columns a published Form Builder layout adds to this built-in form."""
+    from shared.form_builder_runtime import render_builtin_form_extensions
+    out_data, missing_req = _render_ll_custom_field_inputs(sb, tenant_id, target_entity, existing_data, key_prefix)
+    ext_vals, ext_missing = render_builtin_form_extensions(sb, tenant_id, target_entity, dict(existing_data or {}), key_prefix)
+    out_data.update(ext_vals)
+    return out_data, missing_req + ext_missing
+
+
+def _render_ll_custom_field_inputs(sb, tenant_id: str, target_entity: str, existing_data: dict | None, key_prefix: str) -> tuple[dict, list[str]]:
     """Renders ERP inline-label 2-column inputs for active custom fields marked show_in_form=True."""
     fields = [f for f in get_custom_fields(sb, tenant_id, target_entity, active_only=True) if f.get("show_in_form", True)]
     if not fields:

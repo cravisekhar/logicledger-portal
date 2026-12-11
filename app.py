@@ -22,6 +22,7 @@ from modules.timesheets import render_employee_timesheet, render_pm_approvals, r
 from modules.governance_ops import render_governance_ops
 from modules.resource_allocations import render_resource_allocations, render_allocation_and_bench_reports
 from modules.form_builder import render_form_builder, can_access_form_builder
+from shared.form_builder_runtime import CUSTOM_FORMS_SUB, modules_with_custom_forms, render_module_custom_forms
 from modules.hr_leave import render_hr_module, render_hr_reports_only
 from modules.enterprise_ops_p4 import render_capacity_heatmap, render_subcontractor_ledger, render_audit_log_viewer
 from shared.drilldown_hub import render_active_drilldown, clear_drilldown
@@ -506,6 +507,10 @@ with st.sidebar:
 
     }
 
+    for mk in modules_with_custom_forms(effective_tenant_id):
+        if mk in sub_menus:
+            sub_menus[mk] = sub_menus[mk] + [CUSTOM_FORMS_SUB]
+
     st.divider()
     if "expanded_menu" not in st.session_state:
         st.session_state.expanded_menu = None
@@ -636,7 +641,10 @@ with prof_col:
 if render_active_drilldown(effective_tenant_id, user["login_id"]):
     st.stop()
 
-if selected_module == "home":
+if active_sub == CUSTOM_FORMS_SUB and CUSTOM_FORMS_SUB in sub_menus.get(selected_module, []):
+    render_module_custom_forms(user, effective_tenant_id, selected_module)
+
+elif selected_module == "home":
     if user["role"] == "client":
         t_ov, t_bi = st.tabs(["🏠 Account Overview", "📊 Executive BI Dashboard"])
         with t_ov:

@@ -10,3 +10,4 @@ extra-streamlit-components
 supabase
 fpdf2
 google-genai
+streamlit-sortables
