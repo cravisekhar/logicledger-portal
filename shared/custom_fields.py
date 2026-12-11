@@ -149,6 +149,6 @@ def render_custom_field_builder(tenant_id: str, actor_login_id: str, can_manage:
             f_chk = r3.checkbox("In Form", value=bool(f.get("show_in_form", True)), key=f"cf_frm_{f['field_id']}")
             t_chk = r4.checkbox("In Table", value=bool(f.get("show_in_table", True)), key=f"cf_tbl_{f['field_id']}")
             if r5.button("Save", key=f"cf_sv_{f['field_id']}"):
-                sb.table("ll_custom_fields").update({"show_in_form": f_chk, "show_in_table": t_chk}).eq("field_id", f["field_id"]).execute()
+                sb.table("ll_custom_fields").update({"show_in_form": f_chk, "show_in_table": t_chk}).eq("tenant_id", tenant_id).eq("field_id", f["field_id"]).execute()
                 st.toast("Placement updated!")
                 st.rerun()
