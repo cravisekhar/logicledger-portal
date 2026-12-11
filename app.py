@@ -21,7 +21,7 @@ from modules.sow_governance import render_sow_governance
 from modules.timesheets import render_employee_timesheet, render_pm_approvals, render_timesheet_reports, render_external_timesheet_importer
 from modules.governance_ops import render_governance_ops
 from modules.resource_allocations import render_resource_allocations, render_allocation_and_bench_reports
-from shared.custom_fields import render_custom_field_builder
+from modules.form_builder import render_form_builder, can_access_form_builder
 from modules.hr_leave import render_hr_module, render_hr_reports_only
 from modules.enterprise_ops_p4 import render_capacity_heatmap, render_subcontractor_ledger, render_audit_log_viewer
 from shared.drilldown_hub import render_active_drilldown, clear_drilldown
@@ -444,6 +444,7 @@ logo_html = f'<img src="{user["logo_url"]}" class="client-logo-img" alt="Logo" /
 effective_tenant_id = user.get("tenant_id")
 tenant_rec, role_rec = None, None
 all_tenants, all_roles = _cached_tenants_and_roles()
+NAV_LABELS = {**{k: v["label"] for k, v in MODULE_REGISTRY.items()}, "platform_studio": "🛠️ Platform Studio"}
 
 with st.sidebar:
     st.markdown("<h3 style='margin:-32px 0 8px 4px; padding:0; font-size:1.15rem;'>📊 LogicLedger</h3>", unsafe_allow_html=True)
@@ -462,6 +463,8 @@ with st.sidebar:
             role_rec = next((r for r in all_roles if r.get("tenant_id") == effective_tenant_id and r.get("role_name") == user["role"]), None)
 
     allowed_modules, perms = get_effective_access(user, tenant_rec, role_rec)
+    if can_access_form_builder(user, tenant_rec):
+        allowed_modules = allowed_modules + ["platform_studio"]
     st.session_state["active_tenant_id"] = effective_tenant_id
     st.session_state["active_permissions"] = perms
 
@@ -493,7 +496,8 @@ with st.sidebar:
             )
         ),
         "billing": ["⚡ Unbilled WIP", "📄 Invoices & Credit Notes", "📊 RevRec & Deferred", "💳 Expense Claims & Approvals", "🏛️ Tax & Bank Profile", "📈 Revenue Forecast"], 
-        "admin": ["🔐 Orgs & Roles", "🛡️ Period Lock & Settings", "🧩 Custom Fields", "📜 Audit Trail"],
+        "admin": ["🔐 Orgs & Roles", "🛡️ Period Lock & Settings", "📜 Audit Trail"],
+        "platform_studio": ["🧱 Form Builder"],
         "hr": (
             (["👥 Team Directory"] if (perms.get("can_manage_users_roles") or perms.get("can_manage_hr") or user["role"] in ("super_admin", "admin", "hr_manager")) else [])
             + ["🏖️ Leave & Balances", "🕒 Attendance & Shifts", "🪪 HR Directory & Holidays", "🏆 Appreciations"]
@@ -508,13 +512,13 @@ with st.sidebar:
 
     for mod_key in allowed_modules:
         subs = sub_menus.get(mod_key, [])
-        has_subs = len(subs) > 1
+        has_subs = len(subs) > 1 or mod_key == "platform_studio"
         is_active = (st.session_state.active_module == mod_key)
         is_expanded = bool(has_subs and st.session_state.expanded_menu == mod_key)
         caret = ("▾ " if is_expanded else "▸ ") if has_subs else ""
 
         if st.button(
-            f"{caret}{MODULE_REGISTRY[mod_key]['label']}",
+            f"{caret}{NAV_LABELS[mod_key]}",
             key=f"nav_btn_{mod_key}",
             type="primary" if (is_active and not has_subs) else "secondary",
             use_container_width=True,
@@ -554,11 +558,11 @@ active_sub = st.session_state.get("active_sub", "")
 
 banner_col, prof_col = st.columns([6.8, 1.2])
 with banner_col:
-    sub_badge = f"  ›  {active_sub}" if active_sub and selected_module in sub_menus and len(sub_menus[selected_module]) > 1 else ""
+    sub_badge = f"  ›  {active_sub}" if active_sub and selected_module in sub_menus and (len(sub_menus[selected_module]) > 1 or selected_module == "platform_studio") else ""
     st.markdown(
         f'<div class="full-banner"><div class="banner-left">{logo_html}<div>'
         f'<div class="banner-title">LogicLedger Systems — {user["display_name"]}</div>'
-        f'<div class="banner-sub"><span class="role-pill">{role_label}</span> {MODULE_REGISTRY[selected_module]["label"]}{sub_badge}</div>'
+        f'<div class="banner-sub"><span class="role-pill">{role_label}</span> {NAV_LABELS[selected_module]}{sub_badge}</div>'
         f'</div></div></div>',
         unsafe_allow_html=True
     )
@@ -704,12 +708,13 @@ elif selected_module == "reports":
 elif selected_module == "admin":
     if active_sub == "🔐 Orgs & Roles":
         render_admin_rbac(sb, user, effective_tenant_id, perms)
-    elif active_sub == "🧩 Custom Fields":
-        render_custom_field_builder(effective_tenant_id, user["login_id"], user["role"] in ("super_admin", "admin"))
     elif active_sub == "📜 Audit Trail":
         render_audit_log_viewer(effective_tenant_id)
     else:
         render_governance_ops(user, effective_tenant_id, company_nm, view="admin")
+
+elif selected_module == "platform_studio":
+    render_form_builder(user, effective_tenant_id, all_tenants)
 
 elif selected_module == "billing":
     if active_sub == "💳 Expense Claims & Approvals":
