@@ -6,13 +6,19 @@ from shared.db import get_supabase
 
 
 def _load_operational_dataset():
-    """Fetches and joins projects, allocations, timesheets, and entries from Supabase."""
+    """Fetches and joins tenant-scoped projects, allocations, timesheets, and entries from Supabase."""
     sb = get_supabase()
-    projects = sb.table("ll_projects").select("*").execute().data or []
-    allocs = sb.table("ll_allocations").select("*").execute().data or []
-    timesheets = sb.table("ll_timesheets").select("*").execute().data or []
-    entries = sb.table("ll_timesheet_entries").select("*, ll_tasks(task_name, is_billable)").execute().data or []
-    users = sb.table("ll_users").select("login_id, full_name, role, client_name").execute().data or []
+    tenant_id = st.session_state.get("active_tenant_id") or "TENANT-DEFAULT"
+    projects = [p for p in (sb.table("ll_projects").select("*").eq("tenant_id", tenant_id).execute().data or [])]
+    proj_ids = {p["project_id"] for p in projects}
+    allocs = [a for a in (sb.table("ll_allocations").select("*").execute().data or []) if a.get("project_id") in proj_ids]
+    users = sb.table("ll_users").select("login_id, full_name, role, client_name").eq("tenant_id", tenant_id).execute().data or []
+    user_ids = {u["login_id"] for u in users}
+    timesheets = [w for w in (sb.table("ll_timesheets").select("*").execute().data or []) if w.get("employee_login_id") in user_ids]
+    wk_ids = {w["week_id"] for w in timesheets}
+    entries = [e for e in (sb.table("ll_timesheet_entries").select("*, ll_tasks(task_name, is_billable)").execute().data or [])
+               if e.get("week_id") in wk_ids or e.get("project_id") in proj_ids]
+
 
     df_p = pd.DataFrame(projects)
     df_a = pd.DataFrame(allocs)
