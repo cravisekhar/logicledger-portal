@@ -265,7 +265,7 @@ def render_admin_project_approvals(admin_login_id: str):
     tenant_id = st.session_state.get("active_tenant_id") or "TENANT-DEFAULT"
     st.subheader("Commercial Verification & Project Approvals (Checker)")
 
-    all_projs = sb.table("ll_projects").select("*").order("created_at", desc=True).execute().data or []
+    all_projs = sb.table("ll_projects").select("*").eq("tenant_id", tenant_id).order("created_at", desc=True).execute().data or []
     df_all = pd.DataFrame(all_projs) if all_projs else pd.DataFrame()
 
     def import_admin_projects(df_in: pd.DataFrame) -> int:
