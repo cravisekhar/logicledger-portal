@@ -161,7 +161,9 @@ def _open_quick_alloc_modal(tenant_id: str, actor_login_id: str, emp_id: str, em
                 "bill_rate": float(bill_rate) if is_bill else 0.0, "cost_rate": hr_cost_map.get(emp_id, 0.0),
                 "start_date": str(a_start), "end_date": str(a_end), "allocated_by": actor_login_id,
             }).execute()
-            st.query_params.clear()
+            for _qk in ("qa_emp", "qa_wk", "qa_rem", "mod"):
+                st.query_params.pop(_qk, None)
+
             st.toast(f"Allocated {emp_name} ({alloc_pct:.0f}%) to {sel_p['project_code']}!", icon="✅")
             st.rerun()
 def render_resource_allocations(actor_login_id: str, tenant_id: str, can_allocate: bool, can_manage_master: bool = False):
@@ -295,7 +297,9 @@ def render_resource_allocations(actor_login_id: str, tenant_id: str, can_allocat
                 qa_emp = str(qp.get("qa_emp"))
                 qa_wk = str(qp.get("qa_wk") or cur_mon)
                 qa_rem = float(qp.get("qa_rem") or 100.0)
-                st.query_params.clear()
+            for _qk in ("qa_emp", "qa_wk", "qa_rem", "mod"):
+                st.query_params.pop(_qk, None)
+
                 _open_quick_alloc_modal(
                     tenant_id, actor_login_id, qa_emp, user_name_map.get(qa_emp, qa_emp),
                     qa_wk, qa_rem, visible_projs, roles_list, bill_type_map, status_list,
@@ -316,7 +320,9 @@ def render_resource_allocations(actor_login_id: str, tenant_id: str, can_allocat
                 badge = f'<span class="fs-pill {cls}">{pct:.0f}%</span>'
                 if not is_group and can_allocate and emp_id and wk_str:
                     rem = max(5.0, 100.0 - pct)
-                    href = f"?qa_emp={_html.escape(emp_id)}&qa_wk={_html.escape(wk_str)}&qa_rem={rem:.0f}"
+                    sid_tok = str(st.query_params.get("sid") or "")
+                    sid_part = f"sid={_html.escape(sid_tok)}&" if sid_tok else ""
+                    href = f"?{sid_part}mod=resources&qa_emp={_html.escape(emp_id)}&qa_wk={_html.escape(wk_str)}&qa_rem={rem:.0f}"
                     return f'<a href="{href}" target="_self" title="Click to allocate remaining {rem:.0f}%" style="text-decoration:none;">{badge}</a>'
                 return badge
             bar_palette = ["#a855f7", "#ec4899", "#3b82f6", "#10b981", "#f59e0b", "#6366f1"]
