@@ -73,34 +73,35 @@ def render_pm_project_request(pm_login_id: str):
     with st.form("pm_project_request_form", clear_on_submit=True):
         l1, i1, l2, i2 = form_row_2col()
         field_label(l1, "Client Name *")
-        client_name = i1.text_input("Client Name", value=ai_prefill.get("client_name", ""), placeholder="e.g., Apex Digital", label_visibility="collapsed")
+        client_name = i1.text_input("Client Name", value=ai_prefill.get("client_name", ""), placeholder="Enter client name", label_visibility="collapsed")
         field_label(l2, "Project Name *")
-        project_name = i2.text_input("Project Name", value=ai_prefill.get("project_name", ""), placeholder="e.g., Cloud ERP Migration", label_visibility="collapsed")
+        project_name = i2.text_input("Project Name", value=ai_prefill.get("project_name", ""), placeholder="Enter project name", label_visibility="collapsed")
 
         l3, i3, l4, i4 = form_row_2col()
         field_label(l3, "Project / SOW Code *")
-        project_code = i3.text_input("Project Code", value=ai_prefill.get("project_code", ""), placeholder="e.g., SOW-2026-01", label_visibility="collapsed")
+        project_code = i3.text_input("Project Code", value=ai_prefill.get("project_code", ""), placeholder="Enter SOW / project code", label_visibility="collapsed")
         field_label(l4, "Billing Model *")
         b_models = ["T&M", "Monthly Retainer", "Fixed Milestone"]
-        ai_bm = ai_prefill.get("billing_model", "T&M")
-        billing_model = i4.selectbox("Billing Model", b_models, index=b_models.index(ai_bm) if ai_bm in b_models else 0, label_visibility="collapsed")
+        ai_bm = ai_prefill.get("billing_model")
+        billing_model = i4.selectbox("Billing Model", b_models, index=b_models.index(ai_bm) if ai_bm in b_models else None, placeholder="Select billing model...", label_visibility="collapsed")
 
         l5, i5, l6, i6 = form_row_2col()
         field_label(l5, "Currency *")
         currs = ["INR", "USD", "GBP", "EUR", "AED"]
-        ai_cur = ai_prefill.get("currency", "INR")
-        currency = i5.selectbox("Currency", currs, index=currs.index(ai_cur) if ai_cur in currs else 0, label_visibility="collapsed")
+        ai_cur = ai_prefill.get("currency")
+        currency = i5.selectbox("Currency", currs, index=currs.index(ai_cur) if ai_cur in currs else None, placeholder="Select currency...", label_visibility="collapsed")
         field_label(l6, "Contract Value *")
-        contract_value = i6.number_input("Contract Value", min_value=0.0, value=float(ai_prefill.get("contract_value") or 0.0), step=1000.0, label_visibility="collapsed")
+        ai_cv = float(ai_prefill["contract_value"]) if ai_prefill.get("contract_value") else None
+        contract_value = i6.number_input("Contract Value", min_value=0.0, value=ai_cv, placeholder="0.00", step=1000.0, label_visibility="collapsed")
 
         try:
-            def_sd = date.fromisoformat(str(ai_prefill.get("start_date"))[:10]) if ai_prefill.get("start_date") else date.today()
+            def_sd = date.fromisoformat(str(ai_prefill.get("start_date"))[:10]) if ai_prefill.get("start_date") else None
         except Exception:
-            def_sd = date.today()
+            def_sd = None
         try:
-            def_ed = date.fromisoformat(str(ai_prefill.get("end_date"))[:10]) if ai_prefill.get("end_date") else date.today()
+            def_ed = date.fromisoformat(str(ai_prefill.get("end_date"))[:10]) if ai_prefill.get("end_date") else None
         except Exception:
-            def_ed = date.today()
+            def_ed = None
 
         l7, i7, l8, i8 = form_row_2col()
         field_label(l7, "Start Date *")
@@ -110,33 +111,40 @@ def render_pm_project_request(pm_login_id: str):
 
         l9, i9, l10, i10 = form_row_2col()
         field_label(l9, "Cap Hours *")
-        cap_hours = i9.number_input("Cap Hours", min_value=0.0, value=float(ai_prefill.get("cap_hours") or 0.0), step=10.0, label_visibility="collapsed")
+        ai_cap = float(ai_prefill["cap_hours"]) if ai_prefill.get("cap_hours") else None
+        cap_hours = i9.number_input("Cap Hours", min_value=0.0, value=ai_cap, placeholder="0.0", step=10.0, label_visibility="collapsed")
         field_label(l10, "Signed SOW *")
         contract_file = i10.file_uploader("Signed SOW", type=["pdf", "docx"], label_visibility="collapsed")
 
         l11, i11, l12, i12 = form_row_2col()
         field_label(l11, "Project Manager *")
         pm_keys = list(pm_map.keys())
-        pm_default = next((i for i, k in enumerate(pm_keys) if pm_map[k] == pm_login_id), 0)
-        sel_pm = pm_map[i11.selectbox("Project Manager", pm_keys, index=pm_default, label_visibility="collapsed")]
+        sel_pm_lbl = i11.selectbox("Project Manager", pm_keys, index=None, placeholder="Select project manager...", label_visibility="collapsed")
         field_label(l12, "Delivery Manager *")
-        sel_dm = dm_map[i12.selectbox("Delivery Manager", list(dm_map.keys()), label_visibility="collapsed")]
+        sel_dm_lbl = i12.selectbox("Delivery Manager", list(dm_map.keys()), index=None, placeholder="Select delivery manager...", label_visibility="collapsed")
 
         l13, i13, _, _ = form_row_2col()
         field_label(l13, "Scope & Notes")
         pm_notes = i13.text_area("Scope & Notes", value=ai_prefill.get("pm_notes", ""), placeholder="Key milestones, exclusions, billing terms...", label_visibility="collapsed")
 
-
         cf_vals, missing_cf = render_custom_field_inputs(sb, tenant_id, "projects", {}, key_prefix="proj_cf")
 
         if st.form_submit_button("Submit Project for Admin Commercial Approval", type="primary"):
-            if not client_name.strip() or not project_name.strip() or not project_code.strip() or not contract_file:
+            if (
+                not client_name.strip() or not project_name.strip() or not project_code.strip()
+                or not billing_model or not currency or contract_value is None
+                or not start_date or not end_date or cap_hours is None
+                or not sel_pm_lbl or not sel_dm_lbl or not contract_file
+            ):
                 st.error("Please fill all required fields (*) and attach the signed SOW document.")
             elif missing_cf:
                 st.error(f"Missing required custom fields: {', '.join(missing_cf)}")
             elif end_date < start_date:
                 st.error("End Date cannot be earlier than Start Date.")
             else:
+                sel_pm = pm_map[sel_pm_lbl]
+                sel_dm = dm_map[sel_dm_lbl]
+
                 try:
                     clean_code = project_code.strip().upper()
                     stored_path = upload_contract_pdf(contract_file.getvalue(), contract_file.name, clean_code)
