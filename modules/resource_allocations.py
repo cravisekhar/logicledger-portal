@@ -292,19 +292,18 @@ def render_resource_allocations(actor_login_id: str, tenant_id: str, can_allocat
             cur_mon = st.session_state.sched_anchor_mon
             weeks = [cur_mon + timedelta(days=7 * i) for i in range(num_wks)]
 
-            qp = st.query_params
-            if qp.get("qa_emp") and can_allocate and visible_projs:
-                qa_emp = str(qp.get("qa_emp"))
-                qa_wk = str(qp.get("qa_wk") or cur_mon)
-                qa_rem = float(qp.get("qa_rem") or 100.0)
-            for _qk in ("qa_emp", "qa_wk", "qa_rem", "mod"):
-                st.query_params.pop(_qk, None)
-
+            _sel_qa_emp = str(st.query_params.get("qa_emp") or "").strip()
+            if _sel_qa_emp and can_allocate and visible_projs:
+                _sel_qa_wk = str(st.query_params.get("qa_wk") or cur_mon)
+                _sel_qa_rem = float(st.query_params.get("qa_rem") or 100.0)
+                for _qk in ("qa_emp", "qa_wk", "qa_rem", "mod"):
+                    st.query_params.pop(_qk, None)
                 _open_quick_alloc_modal(
-                    tenant_id, actor_login_id, qa_emp, user_name_map.get(qa_emp, qa_emp),
-                    qa_wk, qa_rem, visible_projs, roles_list, bill_type_map, status_list,
+                    tenant_id, actor_login_id, _sel_qa_emp, user_name_map.get(_sel_qa_emp, _sel_qa_emp),
+                    _sel_qa_wk, _sel_qa_rem, visible_projs, roles_list, bill_type_map, status_list,
                     hr_cost_map, all_allocs, bool(cfg.get("enforce_100pct_alloc_cap", True)),
                 )
+
 
             profs = {p["login_id"]: p for p in (sb.table("ll_employee_profiles").select("login_id, designation, department").eq("tenant_id", tenant_id).execute().data or [])}
             leaves = sb.table("ll_leave_requests").select("employee_login_id, start_date, end_date, leave_type, day_portion").eq("tenant_id", tenant_id).eq("status", "Approved").execute().data or []
