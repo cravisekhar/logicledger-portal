@@ -469,7 +469,14 @@ with st.sidebar:
     st.session_state["active_tenant_id"] = effective_tenant_id
     st.session_state["active_permissions"] = perms
 
-    if "active_module" not in st.session_state or st.session_state.active_module not in allowed_modules:
+    qp_mod = st.query_params.get("mod")
+    if qp_mod in allowed_modules:
+        st.session_state.active_module = qp_mod
+        st.session_state.expanded_menu = qp_mod
+        st.session_state.active_sub = "👥 Resource Allocations"
+    elif "active_module" not in st.session_state or st.session_state.active_module not in allowed_modules:
+        st.session_state.active_module = allowed_modules[0]
+
         st.session_state.active_module = allowed_modules[0]
 
     # Build dynamic sub-menu items per sidebar module
