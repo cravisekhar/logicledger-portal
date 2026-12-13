@@ -381,79 +381,53 @@ def render_admin_project_approvals(admin_login_id: str):
         disp_list = flatten_custom_columns(sb, tenant_id, "projects", all_projs, disp_list)
         st.dataframe(pd.DataFrame(disp_list), use_container_width=True, hide_index=True)
 
-        d_col1, d_col2 = st.columns([3, 1.5])
         client_projs = df_all[df_all["is_global"] != True] if "is_global" in df_all.columns else df_all
-        p360_opts = {f"{r['project_code']} — {r['project_name']} ({r['client_name']})": r for _, r in client_projs.iterrows()}
+        p360_opts = {f"{r['project_code']} — {r['project_name']} ({r['client_name']}) [{r['status']}]": r for _, r in client_projs.iterrows()}
         if p360_opts:
-            sel_360 = d_col1.selectbox("🔍 Open 360° Project Workspace (Members, Tasks, CRs, Invoices)", list(p360_opts.keys()), key="sel_proj_360_bar")
+            d_col1, d_col2 = st.columns([3, 1.5])
+            sel_360 = d_col1.selectbox("🔍 Select Project for 360° Workspace or Lifecycle Actions", list(p360_opts.keys()), key="sel_proj_360_bar")
             d_col2.markdown("<div style='height:28px;'></div>", unsafe_allow_html=True)
             if d_col2.button("Open Project 360° →", type="primary", use_container_width=True, key="btn_open_proj_360"):
                 rec = p360_opts[sel_360]
-                open_entity("project", int(rec["project_id"]), f"{rec['project_code']} — {rec['project_name']}")
+                from shared.drilldown_hub import open_drilldown
+                open_drilldown("project", str(rec["project_id"]), f"{rec['project_code']} — {rec['project_name']}")
+                st.rerun()
 
-        proj_choices = ["— Select a project to edit —"] + [f"{r['project_code']} — {r['project_name']}" for _, r in df_all.iterrows()]
-        picked_p = st.selectbox("✏️ Edit Project Details", proj_choices, key="pick_proj_to_edit")
-        if picked_p != "— Select a project to edit —":
-            sel_code = picked_p.split(" — ")[0].strip()
-            p_rec = df_all[df_all["project_code"] == sel_code].iloc[0]
-            with st.container(border=True):
-                st.markdown(f"#### Editing Project: `{sel_code}`")
-                if not can_edit_dates:
-                    st.caption("🔒 Start/End Dates are locked for your role. Contact Super Admin for date-override permission.")
-                with st.form(f"edit_proj_form_{p_rec['project_id']}"):
-                    l1, i1, l2, i2 = form_row_2col()
-                    field_label(l1, "Client Name")
-                    ep_client = i1.text_input("Client Name", value=str(p_rec.get("client_name") or ""), label_visibility="collapsed")
-                    field_label(l2, "Project Name")
-                    ep_name = i2.text_input("Project Name", value=str(p_rec.get("project_name") or ""), label_visibility="collapsed")
+            rec = p360_opts[sel_360]
+            pid = rec["project_id"]
+            pcode = rec["project_code"]
+            cur_status = str(rec.get("status") or "")
 
-                    l3, i3, l4, i4 = form_row_2col()
-                    field_label(l3, "Billing Model")
-                    models = ["T&M", "Monthly Retainer", "Fixed Milestone", "Non-Billable"]
-                    cur_m = str(p_rec.get("billing_model", "T&M"))
-                    ep_model = i3.selectbox("Billing Model", models, index=models.index(cur_m) if cur_m in models else 0, label_visibility="collapsed")
-                    field_label(l4, "Status")
-                    statuses = ["Pending Approval", "Active", "Rejected", "Closed"]
-                    cur_s = str(p_rec.get("status", "Active"))
-                    ep_status = i4.selectbox("Status", statuses, index=statuses.index(cur_s) if cur_s in statuses else 1, label_visibility="collapsed")
+            with st.expander(f"⚙️ Project Lifecycle Controls — {pcode} ({cur_status})", expanded=False):
+                lc1, lc2, lc3 = st.columns(3)
+                if cur_status == "Active":
+                    if lc1.button("🔒 Close Project (Completed)", use_container_width=True, key=f"cls_prj_{pid}"):
+                        sb.table("ll_projects").update({"status": "Completed"}).eq("project_id", pid).execute()
+                        log_audit_event(tenant_id, admin_login_id, "Projects", "CLOSE", pcode, "Marked project as Completed")
+                        st.success(f"Project **{pcode}** closed (`Completed`).")
+                        st.rerun()
+                    if lc2.button("⏸️ Put On Hold", use_container_width=True, key=f"hold_prj_{pid}"):
+                        sb.table("ll_projects").update({"status": "On Hold"}).eq("project_id", pid).execute()
+                        log_audit_event(tenant_id, admin_login_id, "Projects", "HOLD", pcode, "Put project On Hold")
+                        st.warning(f"Project **{pcode}** put `On Hold`.")
+                        st.rerun()
+                elif cur_status in ("Completed", "On Hold", "Delivery Review", "Rejected"):
+                    if lc1.button("🔄 Reopen / Activate Project", use_container_width=True, key=f"reopen_prj_{pid}"):
+                        sb.table("ll_projects").update({"status": "Active"}).eq("project_id", pid).execute()
+                        log_audit_event(tenant_id, admin_login_id, "Projects", "REOPEN", pcode, "Reopened project to Active")
+                        st.success(f"Project **{pcode}** is now `Active`.")
+                        st.rerun()
 
-                    l5, i5, l6, i6 = form_row_2col()
-                    field_label(l5, "Contract Value")
-                    ep_val = i5.number_input("Contract Value", value=float(p_rec.get("contract_value") or 0), step=1000.0, label_visibility="collapsed")
-                    field_label(l6, "Cap Hours")
-                    ep_cap = i6.number_input("Cap Hours", value=float(p_rec.get("cap_hours") or 0), step=10.0, label_visibility="collapsed")
-
-                    l7, i7, l8, i8 = form_row_2col()
-                    field_label(l7, "Overage Rate/Hr")
-                    ep_ovg = i7.number_input("Overage Rate/Hr", value=float(p_rec.get("overage_rate") or 0), step=100.0, label_visibility="collapsed")
-                    field_label(l8, "Tax Rule")
-                    taxes = ["18% GST", "0% Export (LUT)", "0% SEZ", "Exempt"]
-                    cur_t = str(p_rec.get("tax_type", "18% GST"))
-                    ep_tax = i8.selectbox("Tax Rule", taxes, index=taxes.index(cur_t) if cur_t in taxes else 0, label_visibility="collapsed")
-
-                    l9, i9, l10, i10 = form_row_2col()
-                    cur_start = date.fromisoformat(str(p_rec.get("start_date") or date.today())[:10])
-                    cur_end = date.fromisoformat(str(p_rec.get("end_date") or date.today())[:10])
-                    field_label(l9, "Start Date")
-                    ep_start = i9.date_input("Start Date", value=cur_start, disabled=not can_edit_dates, label_visibility="collapsed")
-                    field_label(l10, "End Date")
-                    ep_end = i10.date_input("End Date", value=cur_end, disabled=not can_edit_dates, label_visibility="collapsed")
-
-
-                    if st.form_submit_button("💾 Save Project Update", type="primary"):
-                        if can_edit_dates and ep_end < ep_start:
-                            st.error("End Date cannot be earlier than Start Date.")
-                        else:
-                            upd_payload = {
-                                "client_name": ep_client.strip(), "project_name": ep_name.strip(),
-                                "billing_model": ep_model, "status": ep_status,
-                                "contract_value": ep_val, "cap_hours": ep_cap,
-                                "overage_rate": ep_ovg, "tax_type": ep_tax,
-                            }
-                            if can_edit_dates:
-                                upd_payload["start_date"] = str(ep_start)
-                                upd_payload["end_date"] = str(ep_end)
-                            sb.table("ll_projects").update(upd_payload).eq("project_id", int(p_rec["project_id"])).execute()
-                            log_audit_event(tenant_id, admin_login_id, "Projects", "UPDATE", sel_code, f"Updated project details (status={ep_status})")
-                            st.success(f"Updated project '{sel_code}'!")
-                            st.rerun()
+                confirm_del = lc3.checkbox("Confirm permanent delete", key=f"chk_del_prj_{pid}")
+                if lc3.button("🗑️ Delete Project", disabled=not confirm_del, use_container_width=True, key=f"del_prj_{pid}"):
+                    ts_cnt = len(sb.table("ll_timesheet_entries").select("entry_id").eq("project_id", pid).limit(1).execute().data or [])
+                    inv_cnt = len(sb.table("ll_invoices").select("invoice_id").eq("project_id", pid).limit(1).execute().data or [])
+                    alloc_cnt = len(sb.table("ll_allocations").select("alloc_id").eq("project_id", pid).limit(1).execute().data or [])
+                    if ts_cnt > 0 or inv_cnt > 0 or alloc_cnt > 0:
+                        st.error(f"Cannot delete **{pcode}** because it has linked timesheets, allocations, or invoices. Use **🔒 Close Project (Completed)** instead.")
+                    else:
+                        sb.table("ll_tasks").delete().eq("project_id", pid).execute()
+                        sb.table("ll_projects").delete().eq("project_id", pid).execute()
+                        log_audit_event(tenant_id, admin_login_id, "Projects", "DELETE", pcode, "Deleted unused project")
+                        st.success(f"Deleted project **{pcode}**.")
+                        st.rerun()
